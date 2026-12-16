@@ -1,0 +1,93 @@
+{
+  "system": {
+    "robot_name": "星果",
+    "wake_words": ["你好小果", "小果小果", "嗨小果", "你好星果"],
+    "followup_window_sec": 6.0,
+    "sleep_timeout_sec": 300.0
+  },
+  "network": {
+    "gx10_host": "0.0.0.0",
+    "gx10_port": 8080,
+    "gx10_url_from_pinecone": "http://127.0.0.1:8080",
+    "pinecone_ui_host": "0.0.0.0",
+    "pinecone_ui_port": 8090
+  },
+  "ai_backends": {
+    "llm_mode": "hybrid",
+    "cloud_llm": {
+      "enabled": true,
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "ROBOT_CLOUD_API_KEY",
+      "model": "gpt-4o-mini",
+      "timeout_sec": 4.5
+    },
+    "gx10_local_llm": {
+      "enabled": true,
+      "base_url": "http://127.0.0.1:11434/v1",
+      "api_key": "ollama",
+      "model": "qwen2.5:14b",
+      "timeout_sec": 5.0
+    },
+    "asr": {
+      "provider": "auto",
+      "cloud_base_url": "https://api.openai.com/v1",
+      "api_key_env": "ROBOT_CLOUD_API_KEY",
+      "cloud_model": "whisper-1",
+      "local_whisper_model": "small",
+      "language": "zh"
+    },
+    "tts": {
+      "provider": "auto",
+      "edge_tts_voice": "zh-CN-XiaoxiaoNeural",
+      "cloud_base_url": "https://api.openai.com/v1",
+      "api_key_env": "ROBOT_CLOUD_API_KEY",
+      "cloud_model": "tts-1",
+      "cloud_voice": "nova"
+    }
+  },
+  "hardware": {
+    "esp32_transport": "simulator",
+    "serial": {
+      "port": "/dev/ttyUSB0",
+      "baudrate": 115200,
+      "timeout_sec": 0.5
+    },
+    "tcp": {
+      "host": "192.168.1.50",
+      "port": 9000
+    },
+    "gimbal_limits": {
+      "yaw_min": 20,
+      "yaw_max": 160,
+      "yaw_center": 90,
+      "pitch_min": 50,
+      "pitch_max": 130,
+      "pitch_center": 90,
+      "speed_min": 30,
+      "speed_max": 180,
+      "speed_default": 100,
+      "invert_yaw": false,
+      "invert_pitch": false
+    },
+    "light_limits": {
+      "max_brightness": 85,
+      "default_brightness": 70
+    },
+    "sensor_thresholds": {
+      "proximity_greet_mm": 350,
+      "imu_tilt_alert_deg": 38.0,
+      "touch_cooldown_sec": 3.0,
+      "proximity_cooldown_sec": 25.0,
+      "imu_cooldown_sec": 5.0
+    }
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "channels": 1,
+    "frame_duration_ms": 30,
+    "vad_rms_threshold": 450,
+    "vad_silence_ms": 700,
+    "max_record_sec": 8.0,
+    "sherpa_kws_model_dir": "./models/sherpa-onnx-kws-zipformer-wenetspeech"
+  }
+}

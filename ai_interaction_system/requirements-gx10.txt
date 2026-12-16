@@ -1,0 +1,5 @@
+# 华硕 GX10 超算端可选增强依赖（核心网关使用 Python 标准库即可零依赖启动）
+edge-tts>=6.1.12
+pyserial>=3.5
+# 若在 GX10 本地运行离线语音识别（配合本地 Ollama/vLLM 使用）：
+# faster-whisper>=1.0.3

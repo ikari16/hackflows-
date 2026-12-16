@@ -1,0 +1,4 @@
+# 松果 CAM 前端采集与离线语音唤醒依赖
+sounddevice>=0.4.6
+sherpa-onnx>=1.10.16
+pyserial>=3.5
