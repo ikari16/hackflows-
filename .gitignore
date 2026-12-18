@@ -6,13 +6,27 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# 本地敏感配置与音频缓存
+# 敏感配置与个人运行时状态（严禁将 API Key / Webhook / 个人清单推送至公网仓库）
 .env
 *.local.json
+config/runtime_profile.json
+config/reminders.json
+**/runtime_profile.json
+**/reminders.json
+
+# 模型权重、抓拍缓存与音频缓存
 models/
+cache/
+**/cache/
 *.wav
 *.mp3
+*.onnx
+*.bin
+*.safetensors
 
-# 系统临时文件
+# 编辑器与系统临时文件
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+*.log

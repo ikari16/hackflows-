@@ -1,21 +1,35 @@
-"""机器人交互状态机（FSM）与具身编排器：统筹唤醒、多轮对话记忆、L0/LLM路由、动作编译、传感器反射与 UI 状态同步."""
+"""燃油车 AI 行动副驾核心状态机（FSM）：集成远距非标路障低延迟预警、类 Muse 安全门控助理、下车防遗忘、导航协作与多模型商热切换."""
 
 from __future__ import annotations
 
 import base64
+import copy
 import logging
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from robot_ai.brain.action_compiler import ActionCompiler
 from robot_ai.brain.fast_rules import FastRuleMatcher
-from robot_ai.brain.llm_providers import HybridLLMEngine
-from robot_ai.brain.persona import DEMO_SCENES, build_sensor_reflex, build_wake_greeting
-from robot_ai.brain.speech_providers import SpeechEngine
+from robot_ai.brain.hazard_detector import DistantHazardDetector
+from robot_ai.brain.journal import TripJournal
+from robot_ai.brain.llm_providers import MultiProviderAIEngine
+from robot_ai.brain.muse_agent import MusePersonalAgent
+from robot_ai.brain.navigation import NavigationCollaborator
+from robot_ai.brain.persona import (
+    DEMO_SCENES,
+    build_sensor_reflex,
+    build_wake_greeting,
+    is_vision_query,
+)
+from robot_ai.brain.reminders import ParkingReminderManager
+from robot_ai.brain.speech_providers import SpeechEngine, estimate_speech_duration_sec
+from robot_ai.config_loader import save_runtime_profile
 from robot_ai.protocol.schemas import (
     Emotion,
     Esp32CommandFrame,
+    FaceMotion,
     LLMIntentOutput,
     LightMode,
     RobotState,
@@ -25,14 +39,21 @@ from robot_ai.protocol.schemas import (
 
 logger = logging.getLogger(__name__)
 
+_HAZARD_VOICE_KEYWORDS = ("扫描路障", "远处路障", "前面有危险", "有没有滑坡", "山体滑坡", "倒树", "塌方", "落石")
+_ENGINE_OFF_VOICE_KEYWORDS = ("熄火了", "停好车了", "准备下车", "我到站了", "模拟熄火")
+_MUSE_APPROVE_WORDS = ("确认", "好的", "可以", "发吧", "发送", "下单", "订吧", "执行", "同意")
+_MUSE_CANCEL_WORDS = ("取消", "不用了", "算了", "别发", "不订了", "放弃")
+
 
 class InteractionOrchestrator:
-    """AI 交互核心编排中枢（运行于华硕 GX10 超算或本地一体化进程）."""
+    """AI 副驾编排中枢（既可单机运行在松果 CAM 车端主机，也可部署在华硕 GX10 私有大脑节点）."""
 
     def __init__(
         self,
         cfg: Dict[str, Any],
         esp32_transport: Optional[Any] = None,
+        camera_capture_fn: Optional[Callable[[], Optional[bytes]]] = None,
+        enable_watchdog: bool = True,
     ) -> None:
         self.cfg = cfg
         self.robot_name: str = cfg.get("system", {}).get("robot_name", "星果")
@@ -44,46 +65,195 @@ class InteractionOrchestrator:
         )
 
         self.fast_matcher = FastRuleMatcher()
-        self.llm_engine = HybridLLMEngine(cfg)
+        self.llm_engine = MultiProviderAIEngine(cfg)
         self.compiler = ActionCompiler(cfg.get("hardware", {}))
         self.speech_engine = SpeechEngine(cfg)
         self.esp32_transport = esp32_transport
+        self.camera_capture_fn = camera_capture_fn
+
+        base_root = Path(__file__).resolve().parent.parent.parent
+        snap_dir_cfg = cfg.get("camera", {}).get("save_dir", "./cache/snapshots")
+        snap_dir = Path(snap_dir_cfg) if Path(snap_dir_cfg).is_absolute() else (base_root / snap_dir_cfg)
+        self.journal = TripJournal(snapshot_dir=snap_dir)
+
+        rem_path_cfg = cfg.get("reminders", {}).get("store_path", "./config/reminders.json")
+        rem_path = Path(rem_path_cfg) if Path(rem_path_cfg).is_absolute() else (base_root / rem_path_cfg)
+        self.reminders = ParkingReminderManager(store_path=rem_path)
+        self.nav = NavigationCollaborator(cfg)
+        self.muse = MusePersonalAgent(cfg, nav=self.nav)
+        self.hazard_detector = DistantHazardDetector(self.llm_engine)
 
         self._lock = threading.RLock()
         self.state: RobotState = RobotState.IDLE
         self.sensor = SensorSnapshot()
-        self.current_yaw: int = int(
-            cfg.get("hardware", {}).get("gimbal_limits", {}).get("yaw_center", 90)
+        self.account: Dict[str, Any] = copy.deepcopy(
+            cfg.get(
+                "account",
+                {
+                    "logged_in": True,
+                    "username": "燃油车车主",
+                    "car_model": "经典燃油车 (无智驾)",
+                    "active_provider": self.llm_engine.active_provider,
+                },
+            )
         )
-        self.current_pitch: int = int(
-            cfg.get("hardware", {}).get("gimbal_limits", {}).get("pitch_center", 90)
-        )
+
         self.current_brightness: int = int(
             cfg.get("hardware", {}).get("light_limits", {}).get("default_brightness", 70)
         )
         self.current_light_hex: str = "#00B4FF"
         self.current_light_mode: str = LightMode.BREATHE.value
+        self.current_face_motion: Dict[str, Any] = FaceMotion().to_dict()
+        self.imu_eye_x: float = 0.0
+        self.imu_eye_y: float = 0.0
+        self.imu_tilt_deg: float = 0.0
+        self.last_snapshot_url: str = ""
+        self.muted: bool = False
+        self.active_hazard: Optional[Dict[str, Any]] = None
+        self._hazard_clear_at: float = 0.0
+        self._muse_off_car_notes: List[str] = []
 
         self.history: List[Dict[str, str]] = []
         self.last_interaction_ts: float = time.time()
         self.last_esp32_frame: Optional[Esp32CommandFrame] = None
+
+        self._speaking_until: float = 0.0
+        self._expect_followup_after_speech: bool = False
+        self._listening_until: float = 0.0
+
+        self._audio_event_id: int = 0
+        self._latest_audio_payload: Dict[str, Any] = {}
+
         self.ui_frame = UIStateFrame(
             state=RobotState.IDLE.value,
             emotion=Emotion.NEUTRAL.value,
-            subtitle_ai=f"你好，我是{self.robot_name}，说“你好小果”或摸摸我的头唤醒我吧！",
+            subtitle_ai=f"你好，我是燃油车 AI 行动副驾{self.robot_name}，替你盯前路、办杂事、记下车物品！",
+            active_provider=self.llm_engine.active_provider,
+            active_provider_label=self.llm_engine.get_active_label(),
         )
 
-        # 传感器事件防抖冷却时间戳
         s_cfg = cfg.get("hardware", {}).get("sensor_thresholds", {})
-        self.proximity_greet_mm: int = int(s_cfg.get("proximity_greet_mm", 350))
-        self.imu_tilt_alert_deg: float = float(s_cfg.get("imu_tilt_alert_deg", 38.0))
+        self.proximity_greet_mm: int = int(s_cfg.get("proximity_greet_mm", 380))
+        self.wave_gesture_mm: int = int(s_cfg.get("wave_gesture_mm", 150))
+        self.imu_brake_g: float = float(s_cfg.get("imu_brake_g", 0.65))
+        self.imu_bump_g: float = float(s_cfg.get("imu_bump_g", 0.85))
+        self.imu_tilt_alert_deg: float = float(s_cfg.get("imu_tilt_alert_deg", 35.0))
         self.cooldowns: Dict[str, float] = {
-            "touch": float(s_cfg.get("touch_cooldown_sec", 3.0)),
+            "touch": float(s_cfg.get("touch_cooldown_sec", 2.0)),
             "proximity": float(s_cfg.get("proximity_cooldown_sec", 25.0)),
-            "imu_alert": float(s_cfg.get("imu_cooldown_sec", 5.0)),
+            "wave": float(s_cfg.get("wave_cooldown_sec", 1.8)),
+            "hard_brake": float(s_cfg.get("imu_cooldown_sec", 4.5)),
+            "rapid_accel": float(s_cfg.get("imu_cooldown_sec", 4.5)),
+            "rough_bump": float(s_cfg.get("imu_cooldown_sec", 4.5)),
+            "imu_alert": float(s_cfg.get("imu_cooldown_sec", 4.5)),
+            "engine_off": 5.0,
         }
         self._last_reflex_ts: Dict[str, float] = {}
         self._ui_listeners: List[Callable[[UIStateFrame], None]] = []
+
+        self._stop_event = threading.Event()
+        self._watchdog_thread: Optional[threading.Thread] = None
+        if enable_watchdog:
+            self._watchdog_thread = threading.Thread(
+                target=self._watchdog_loop, name="FSMWatchdog", daemon=True
+            )
+            self._watchdog_thread.start()
+
+    def close(self) -> None:
+        self._stop_event.set()
+
+    def _watchdog_loop(self) -> None:
+        """后台守护：状态自动回落 + 清除过期路障横幅 + 驾驶负荷恢复平稳后自动播报暂缓的 Muse 事务."""
+        while not self._stop_event.wait(0.25):
+            now = time.time()
+            prompt_deferred_task = None
+            with self._lock:
+                if self.active_hazard and self._hazard_clear_at > 0 and now >= self._hazard_clear_at:
+                    self.active_hazard = None
+                    self._hazard_clear_at = 0.0
+
+                load_info = self.muse.update_driving_load(
+                    roll_deg=self.sensor.roll_deg,
+                    accel_x_g=self.sensor.accel_x_g,
+                    accel_y_g=self.sensor.accel_y_g,
+                    shake=False,
+                    hazard_active=self.active_hazard is not None,
+                )
+                if load_info.get("became_safe_for_prompt"):
+                    prompt_deferred_task = load_info.get("pending_task")
+
+                if self.state in (RobotState.SPEAKING, RobotState.ALERT) and self._speaking_until > 0 and now >= self._speaking_until:
+                    self._speaking_until = 0.0
+                    if self._expect_followup_after_speech:
+                        self._listening_until = now + self.followup_window_sec
+                        self._emit_ui(
+                            state=RobotState.LISTENING,
+                            emotion=Emotion.CURIOUS.value,
+                            source_engine="fsm:followup",
+                        )
+                    else:
+                        self.current_face_motion = FaceMotion().to_dict()
+                        self._emit_ui(
+                            state=RobotState.IDLE,
+                            emotion=Emotion.NEUTRAL.value,
+                            source_engine="fsm:idle",
+                        )
+                elif self.state == RobotState.LISTENING and self._listening_until > 0 and now >= self._listening_until:
+                    self._listening_until = 0.0
+                    self.current_face_motion = FaceMotion().to_dict()
+                    self._emit_ui(
+                        state=RobotState.IDLE,
+                        emotion=Emotion.NEUTRAL.value,
+                        source_engine="fsm:idle",
+                    )
+                elif (
+                    self.state == RobotState.IDLE
+                    and self.sleep_timeout_sec > 0
+                    and (now - self.last_interaction_ts) >= self.sleep_timeout_sec
+                ):
+                    self._emit_ui(
+                        state=RobotState.SLEEP,
+                        emotion=Emotion.SLEEPY.value,
+                        subtitle_ai="长时间静置，已进入省电休眠模式，叫我或摸摸头即可唤醒。",
+                        source_engine="fsm:auto_sleep",
+                    )
+
+            if prompt_deferred_task:
+                intent = LLMIntentOutput(
+                    reply=f"车辆已恢复平稳。{prompt_deferred_task['confirm_speech']}",
+                    emotion=Emotion.CURIOUS.value,
+                    actions=["look_left", "nod"],
+                    light={"mode": LightMode.BREATHE.value, "color": "#00E5FF", "brightness": 78},
+                    expect_followup=True,
+                    source="muse:safe_resume",
+                )
+                self._dispatch_intent(
+                    intent,
+                    user_text="[驾驶恢复平稳 · 发起授权确认]",
+                    synthesize_audio=True,
+                    journal_category="muse",
+                )
+
+    def notify_playback_done(self) -> Dict[str, Any]:
+        now = time.time()
+        with self._lock:
+            self._speaking_until = 0.0
+            if self.state in (RobotState.SPEAKING, RobotState.ALERT):
+                if self._expect_followup_after_speech:
+                    self._listening_until = now + self.followup_window_sec
+                    self._emit_ui(
+                        state=RobotState.LISTENING,
+                        emotion=Emotion.CURIOUS.value,
+                        source_engine="fsm:playback_done_followup",
+                    )
+                else:
+                    self.current_face_motion = FaceMotion().to_dict()
+                    self._emit_ui(
+                        state=RobotState.IDLE,
+                        emotion=Emotion.NEUTRAL.value,
+                        source_engine="fsm:playback_done_idle",
+                    )
+            return {"ok": True, "ui_state": self.ui_frame.to_dict()}
 
     def add_ui_listener(self, callback: Callable[[UIStateFrame], None]) -> None:
         self._ui_listeners.append(callback)
@@ -98,6 +268,7 @@ class InteractionOrchestrator:
     ) -> UIStateFrame:
         with self._lock:
             self.state = state
+            muse_st = self.muse.get_state()
             frame = UIStateFrame(
                 state=state.value,
                 emotion=emotion,
@@ -109,9 +280,21 @@ class InteractionOrchestrator:
                 ),
                 light_hex=self.current_light_hex,
                 light_mode=self.current_light_mode,
-                gimbal_yaw=self.current_yaw,
-                gimbal_pitch=self.current_pitch,
+                face_motion=dict(self.current_face_motion),
+                imu_eye_x=self.imu_eye_x,
+                imu_eye_y=self.imu_eye_y,
+                imu_tilt_deg=self.imu_tilt_deg,
+                active_provider=self.llm_engine.active_provider,
+                active_provider_label=self.llm_engine.get_active_label(),
                 source_engine=source_engine,
+                audio_event_id=self._audio_event_id,
+                last_snapshot_url=self.last_snapshot_url,
+                muted=self.muted,
+                driving_load=muse_st["driving_load"],
+                driving_load_reason=muse_st["driving_load_reason"],
+                pending_muse=muse_st["pending_task"],
+                active_hazard=self.active_hazard,
+                active_nav=self.nav.active_trip,
                 timestamp=time.time(),
             )
             self.ui_frame = frame
@@ -123,42 +306,104 @@ class InteractionOrchestrator:
                 logger.debug("UI listener 回调忽略异常: %s", exc)
         return frame
 
+    def _capture_camera_if_available(self, provided_jpeg: Optional[bytes] = None) -> Optional[bytes]:
+        if provided_jpeg:
+            return provided_jpeg
+        if self.camera_capture_fn is not None:
+            try:
+                return self.camera_capture_fn()
+            except Exception as exc:
+                logger.warning("后置摄像头抓拍失败: %s", exc)
+        return None
+
     def _dispatch_intent(
         self,
         intent: LLMIntentOutput,
         user_text: str = "",
         synthesize_audio: bool = True,
+        snapshot_jpeg: Optional[bytes] = None,
+        journal_category: str = "chat",
     ) -> Dict[str, Any]:
-        """将意图编译为标准 ESP32 指令帧并下发硬件、合成语音、广播屏幕 UI 状态."""
+        target_state = RobotState.SPEAKING
+        if intent.source == "fast_rule:sleep":
+            target_state = RobotState.SLEEP
+        elif (
+            intent.source in ("reflex:hard_brake", "demo:brake_alert")
+            or (intent.source.startswith("hazard:") and intent.source != "hazard:clear")
+        ):
+            target_state = RobotState.ALERT
+
+        snapshot_fname = ""
+        if intent.save_snapshot:
+            jpeg = self._capture_camera_if_available(snapshot_jpeg)
+            if jpeg:
+                tag = "hazard" if intent.source.startswith("hazard:") else (
+                    "brake" if "brake" in intent.source else "road"
+                )
+                snapshot_fname = self.journal.save_snapshot_bytes(jpeg, tag=tag)
+
+        audio_bytes = b""
+        audio_b64 = ""
+        audio_format = "wav"
+        if synthesize_audio and intent.reply and not self.muted:
+            audio_bytes, audio_format = self.speech_engine.synthesize_speech(intent.reply)
+            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+
+        speech_dur = (
+            estimate_speech_duration_sec(intent.reply, audio_bytes, audio_format)
+            if intent.reply
+            else 0.8
+        )
+
         with self._lock:
-            esp_frame = self.compiler.compile(
-                intent,
-                current_yaw=self.current_yaw,
-                current_pitch=self.current_pitch,
+            face_motion, esp_frame = self.compiler.compile(
+                intent, target_state=target_state.value
             )
-            if esp_frame.keyframes:
-                last_kf = esp_frame.keyframes[-1]
-                self.current_yaw = last_kf.yaw
-                self.current_pitch = last_kf.pitch
-                self.sensor.yaw_servo = last_kf.yaw
-                self.sensor.pitch_servo = last_kf.pitch
+            self.current_face_motion = face_motion.to_dict()
             if esp_frame.light:
                 self.current_light_hex = esp_frame.light.hex_color
                 self.current_light_mode = esp_frame.light.mode
                 self.current_brightness = esp_frame.light.brightness
 
+            if snapshot_fname:
+                self.last_snapshot_url = f"/api/v1/snapshots/{snapshot_fname}"
+
             self.last_esp32_frame = esp_frame
             self.last_interaction_ts = time.time()
 
-        # 1. 下发给 ESP32-S3（若超算侧配置了直连串口/局域网传输器）
+            if target_state in (RobotState.SPEAKING, RobotState.ALERT):
+                self._speaking_until = time.time() + speech_dur
+                self._expect_followup_after_speech = bool(intent.expect_followup)
+                self._listening_until = 0.0
+            else:
+                self._speaking_until = 0.0
+                self._listening_until = 0.0
+
+            if audio_b64:
+                self._audio_event_id += 1
+                self._latest_audio_payload = {
+                    "audio_event_id": self._audio_event_id,
+                    "audio_base64": audio_b64,
+                    "audio_format": audio_format,
+                    "reply": intent.reply,
+                    "duration_sec": round(speech_dur, 2),
+                    "timestamp": time.time(),
+                }
+
         hw_ack = None
         if self.esp32_transport is not None:
             hw_ack = self.esp32_transport.send_frame(esp_frame)
 
-        # 2. 更新屏幕表情 UI 为 SPEAKING（或休眠 SLEEP）
-        target_state = (
-            RobotState.SLEEP if intent.source == "fast_rule:sleep" else RobotState.SPEAKING
-        )
+        if user_text or snapshot_fname:
+            self.journal.record_event(
+                category=journal_category,
+                title=user_text[:28] if user_text else intent.source,
+                detail=intent.reply,
+                emotion=intent.emotion,
+                engine=intent.source,
+                snapshot_filename=snapshot_fname,
+            )
+
         ui_snapshot = self._emit_ui(
             state=target_state,
             emotion=intent.emotion,
@@ -167,31 +412,158 @@ class InteractionOrchestrator:
             source_engine=intent.source,
         )
 
-        # 3. 合成语音
-        audio_b64 = ""
-        audio_format = "wav"
-        if synthesize_audio and intent.reply:
-            audio_bytes, audio_format = self.speech_engine.synthesize_speech(intent.reply)
-            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
-
         return {
             "ok": True,
             "user_text": user_text,
             "intent": intent.to_dict(),
+            "face_motion": face_motion.to_dict(),
             "esp32_frame": esp_frame.to_dict(),
             "esp32_json_line": esp_frame.to_json_line().strip(),
             "hardware_ack": hw_ack,
             "ui_state": ui_snapshot.to_dict(),
+            "audio_event_id": self._audio_event_id,
             "audio_base64": audio_b64,
             "audio_format": audio_format,
+            "speech_duration_sec": round(speech_dur, 2),
+            "snapshot_url": f"/api/v1/snapshots/{snapshot_fname}" if snapshot_fname else "",
             "followup_window_sec": self.followup_window_sec if intent.expect_followup else 0.0,
         }
 
+    def get_latest_audio(self, since_id: int = 0) -> Dict[str, Any]:
+        with self._lock:
+            if self._audio_event_id > since_id and self._latest_audio_payload:
+                return {"ok": True, "has_new": True, **self._latest_audio_payload}
+            return {"ok": True, "has_new": False, "audio_event_id": self._audio_event_id}
+
+    # ===== 1. 远距离突发非标路障低延迟扫描与预警 =====
+
+    def scan_distant_hazard(
+        self,
+        image_bytes: Optional[bytes] = None,
+        simulated_hazard: Optional[str] = None,
+        synthesize_audio: bool = True,
+    ) -> Dict[str, Any]:
+        """远距离非标突发路障专项扫描（山体滑坡 / 路面横倒树木 / 落石塌方 / 深积水）."""
+        jpeg = self._capture_camera_if_available(image_bytes)
+        result = self.hazard_detector.scan_frame(jpeg, simulated_hazard=simulated_hazard)
+        intent = self.hazard_detector.build_alert_intent(result)
+
+        is_danger = result.hazard != "clear" and result.severity != "none"
+        with self._lock:
+            if is_danger:
+                self.active_hazard = result.to_dict()
+                self._hazard_clear_at = time.time() + 14.0
+                self.muse.update_driving_load(hazard_active=True)
+            else:
+                self.active_hazard = None
+                self._hazard_clear_at = 0.0
+
+        res = self._dispatch_intent(
+            intent,
+            user_text=f"[远距路障预警: {result.label_zh}]",
+            synthesize_audio=synthesize_audio,
+            snapshot_jpeg=jpeg,
+            journal_category="hard_brake" if is_danger else "vision",
+        )
+        res["hazard_result"] = result.to_dict()
+        return res
+
+    # ===== 2. 燃油车熄火下车防遗忘自动播报 =====
+
+    def handle_engine_off(
+        self,
+        trigger: str = "acc_power_drop",
+        synthesize_audio: bool = True,
+    ) -> Dict[str, Any]:
+        """燃油车熄火/驻车触发：播报固定常带清单 + 对话临时物品 + 驻车待办 + Muse 订餐/外卖取餐码."""
+        with self._lock:
+            extra = list(self._muse_off_car_notes)
+            self._muse_off_car_notes.clear()
+        announcement = self.reminders.build_engine_off_announcement(
+            extra_notes=extra, clear_temp_after=True
+        )
+        intent = LLMIntentOutput(
+            reply=announcement["speech"],
+            emotion=Emotion.HAPPY.value,
+            actions=["nod", "look_left"],
+            light={"mode": LightMode.BREATHE.value, "color": "#FFD000", "brightness": 82},
+            expect_followup=False,
+            source=f"parking:engine_off:{trigger}",
+        )
+        res = self._dispatch_intent(
+            intent,
+            user_text="[熄火停稳 · 下车防遗忘提醒]",
+            synthesize_audio=synthesize_audio,
+            journal_category="parking",
+        )
+        res["parking_reminder"] = announcement
+        return res
+
+    # ===== 3. 类 Muse 事务审批与取消 =====
+
+    def approve_muse_task(
+        self, method: str = "wave_gesture", synthesize_audio: bool = True
+    ) -> Dict[str, Any]:
+        exec_res = self.muse.approve_pending(method=method)
+        if exec_res is None:
+            return {"ok": False, "error": "no_pending_muse_task"}
+
+        off_note = exec_res.get("off_car_note", "")
+        if off_note:
+            with self._lock:
+                self._muse_off_car_notes.append(off_note)
+
+        intent = LLMIntentOutput(
+            reply=exec_res["speech"],
+            emotion=Emotion.PROUD.value,
+            actions=["nod", "happy_dance"],
+            light={"mode": LightMode.SOLID.value, "color": "#00E676", "brightness": 80},
+            expect_followup=False,
+            source=f"muse:executed:{exec_res['task']['tool']}",
+        )
+        res = self._dispatch_intent(
+            intent,
+            user_text=f"[Muse 授权执行: {exec_res['task']['title']}]",
+            synthesize_audio=synthesize_audio,
+            journal_category="muse",
+        )
+        res["muse_task"] = exec_res["task"]
+        return res
+
+    def cancel_muse_task(self, synthesize_audio: bool = True) -> Dict[str, Any]:
+        cancelled = self.muse.cancel_pending()
+        if cancelled is None:
+            return {"ok": False, "error": "no_pending_muse_task"}
+        intent = LLMIntentOutput(
+            reply=f"好嘞，已经取消“{cancelled['title']}”，专心看路哦！",
+            emotion=Emotion.NEUTRAL.value,
+            actions=["shake_head"],
+            light={"mode": LightMode.BREATHE.value, "color": "#00B4FF", "brightness": 65},
+            expect_followup=False,
+            source="muse:cancelled",
+        )
+        return self._dispatch_intent(
+            intent,
+            user_text=f"[Muse 已取消: {cancelled['title']}]",
+            synthesize_audio=synthesize_audio,
+            journal_category="muse",
+        )
+
+    # ===== 4. 唤醒、对话与多模态视觉主入口 =====
+
     def handle_wake(self, trigger: str = "voice", synthesize_audio: bool = True) -> Dict[str, Any]:
-        """处理语音唤醒词命中或屏幕点击唤醒."""
+        with self._lock:
+            self.muted = False
         intent = build_wake_greeting(self.robot_name)
         intent.source = f"wake:{trigger}"
-        result = self._dispatch_intent(intent, user_text="[唤醒]", synthesize_audio=synthesize_audio)
+        result = self._dispatch_intent(
+            intent,
+            user_text="[唤醒]",
+            synthesize_audio=synthesize_audio,
+            journal_category="wake",
+        )
+        with self._lock:
+            self._listening_until = time.time() + self.followup_window_sec + 2.0
         self._emit_ui(
             state=RobotState.LISTENING,
             emotion=Emotion.CURIOUS.value,
@@ -202,12 +574,151 @@ class InteractionOrchestrator:
         result["ui_state"] = self.ui_frame.to_dict()
         return result
 
-    def handle_user_text(self, text: str, synthesize_audio: bool = True) -> Dict[str, Any]:
-        """核心对话与动作控制入口：L0 快反直通 -> L1/L2 混合大模型 -> 动作编译 -> 语音合成."""
+    def handle_vision_query(
+        self,
+        prompt: str = "请帮我看看车头前方道路和画面里有什么，简短告诉我。",
+        image_bytes: Optional[bytes] = None,
+        save_snapshot: bool = True,
+        synthesize_audio: bool = True,
+    ) -> Dict[str, Any]:
+        cleaned = prompt.strip() or "帮我看看车头前方是什么情况？"
+        self._emit_ui(
+            state=RobotState.THINKING,
+            emotion=Emotion.CURIOUS.value,
+            subtitle_user=cleaned,
+            subtitle_ai="后置前视眼正在观察前方画面...",
+            source_engine="vision:capturing",
+        )
+        jpeg = self._capture_camera_if_available(image_bytes)
+        with self._lock:
+            hist_copy = list(self.history)
+            sensor_copy = SensorSnapshot(**self.sensor.__dict__)
+
+        intent = self.llm_engine.generate(
+            cleaned, history=hist_copy, sensor=sensor_copy, image_bytes=jpeg
+        )
+        intent.needs_vision = True
+        if save_snapshot:
+            intent.save_snapshot = True
+        if "snap_focus" not in intent.actions:
+            intent.actions = ["snap_focus", *intent.actions]
+
+        with self._lock:
+            self.history.append({"role": "user", "content": f"[前视画面]{cleaned}"})
+            self.history.append({"role": "assistant", "content": intent.reply})
+            if len(self.history) > 16:
+                self.history = self.history[-16:]
+
+        return self._dispatch_intent(
+            intent,
+            user_text=cleaned,
+            synthesize_audio=synthesize_audio,
+            snapshot_jpeg=jpeg,
+            journal_category="vision",
+        )
+
+    def handle_user_text(
+        self,
+        text: str,
+        synthesize_audio: bool = True,
+        image_bytes: Optional[bytes] = None,
+    ) -> Dict[str, Any]:
         cleaned = text.strip()
         if not cleaned:
             self._emit_ui(RobotState.IDLE, Emotion.NEUTRAL.value)
             return {"ok": False, "error": "empty_input", "ui_state": self.ui_frame.to_dict()}
+
+        # 0. 若存在待确认的 Muse 事务，优先处理语音确认/取消
+        if self.muse.has_pending_approval() and len(cleaned) <= 10:
+            if any(w in cleaned for w in _MUSE_APPROVE_WORDS):
+                return self.approve_muse_task(method="voice", synthesize_audio=synthesize_audio)
+            if any(w in cleaned for w in _MUSE_CANCEL_WORDS):
+                return self.cancel_muse_task(synthesize_audio=synthesize_audio)
+
+        # 1. 远距离突发路障专项扫描语音指令
+        if any(k in cleaned for k in _HAZARD_VOICE_KEYWORDS):
+            return self.scan_distant_hazard(image_bytes=image_bytes, synthesize_audio=synthesize_audio)
+
+        # 2. 语音模拟熄火/下车触发遗忘物品播报
+        if any(k in cleaned for k in _ENGINE_OFF_VOICE_KEYWORDS) and len(cleaned) <= 12:
+            return self.handle_engine_off(trigger="voice", synthesize_audio=synthesize_audio)
+
+        # 3. 对话隐式/显式抽取下车防遗忘物品或待办事项
+        extracted = self.reminders.extract_from_utterance(cleaned)
+        if extracted is not None:
+            if extracted["kind"] == "temp_item":
+                name = extracted["entry"]["name"]
+                reply = f"记牢啦！已把“{name}”加入本次下车防遗忘清单，待会儿熄火停稳我准时提醒你拿！"
+            else:
+                todo_txt = extracted["entry"]["text"]
+                reply = f"好的，待办“{todo_txt}”已记进驻车提醒清单里啦！"
+            intent = LLMIntentOutput(
+                reply=reply,
+                emotion=Emotion.HAPPY.value,
+                actions=["nod"],
+                light={"mode": LightMode.BREATHE.value, "color": "#FFD000", "brightness": 72},
+                expect_followup=True,
+                source=f"reminder:{extracted['kind']}",
+            )
+            res = self._dispatch_intent(
+                intent, user_text=cleaned, synthesize_audio=synthesize_audio, journal_category="reminder"
+            )
+            res["extracted_reminder"] = extracted
+            return res
+
+        # 4. 类 Muse 个人事务代办（发消息 / 订餐厅 / 点外卖，受驾驶负荷门控保护！）
+        muse_draft = self.muse.match_and_draft_task(cleaned)
+        if muse_draft is not None:
+            if muse_draft["status"] == "deferred_high_load":
+                reply = (
+                    f"收到“{muse_draft['title']}”，检测到当前{self.muse.driving_load_reason}，"
+                    "为保安全暂缓打扰，等车平稳后我再请你挥手确认！"
+                )
+                emo = Emotion.ALERT.value
+                light = {"mode": LightMode.SOLID.value, "color": "#FFA500", "brightness": 70}
+            else:
+                reply = muse_draft["confirm_speech"]
+                emo = Emotion.CURIOUS.value
+                light = {"mode": LightMode.BREATHE.value, "color": "#00E5FF", "brightness": 78}
+            intent = LLMIntentOutput(
+                reply=reply,
+                emotion=emo,
+                actions=["look_left", "nod"],
+                light=light,
+                expect_followup=True,
+                source=f"muse:draft:{muse_draft['tool']}",
+            )
+            res = self._dispatch_intent(
+                intent, user_text=cleaned, synthesize_audio=synthesize_audio, journal_category="muse"
+            )
+            res["muse_task"] = muse_draft
+            return res
+
+        # 5. 联网导航协作（路线规划 ETA / 沿途加油站与服务区）
+        nav_hit = self.nav.match_nav_intent(cleaned)
+        if nav_hit is not None:
+            intent = LLMIntentOutput(
+                reply=nav_hit["reply"],
+                emotion=Emotion.HAPPY.value,
+                actions=["look_left", "nod"],
+                light={"mode": LightMode.SOLID.value, "color": "#00FFB2", "brightness": 75},
+                expect_followup=True,
+                source=f"nav:{nav_hit['kind']}",
+            )
+            res = self._dispatch_intent(
+                intent, user_text=cleaned, synthesize_audio=synthesize_audio, journal_category="nav"
+            )
+            res["navigation"] = nav_hit
+            return res
+
+        # 6. 后置固定摄像头看前路多模态问答
+        if image_bytes is not None or is_vision_query(cleaned):
+            return self.handle_vision_query(
+                prompt=cleaned,
+                image_bytes=image_bytes,
+                save_snapshot=True,
+                synthesize_audio=synthesize_audio,
+            )
 
         self._emit_ui(
             state=RobotState.THINKING,
@@ -217,54 +728,57 @@ class InteractionOrchestrator:
             source_engine="thinking",
         )
 
-        # 阶段 1: L0 极速快反规则匹配 (<5ms)
+        # 7. L0 极速本地规则 -> 8. 多模型商（松果内置优先）
         intent = self.fast_matcher.match(cleaned, current_brightness=self.current_brightness)
-
-        # 阶段 2: 未命中纯控制快反时，路由至云端 / 华硕 GX10 本地大模型
         if intent is None:
             with self._lock:
                 hist_copy = list(self.history)
                 sensor_copy = SensorSnapshot(**self.sensor.__dict__)
             intent = self.llm_engine.generate(cleaned, history=hist_copy, sensor=sensor_copy)
 
-        # 记录多轮对话滑动窗口（保留最近 8 轮 = 16 条消息）
         with self._lock:
             self.history.append({"role": "user", "content": cleaned})
             self.history.append({"role": "assistant", "content": intent.reply})
             if len(self.history) > 16:
                 self.history = self.history[-16:]
 
-        return self._dispatch_intent(intent, user_text=cleaned, synthesize_audio=synthesize_audio)
+        return self._dispatch_intent(
+            intent, user_text=cleaned, synthesize_audio=synthesize_audio, journal_category="chat"
+        )
 
     def handle_voice_wav(
         self,
         wav_bytes: bytes,
         fallback_text: str = "",
         synthesize_audio: bool = True,
+        image_bytes: Optional[bytes] = None,
     ) -> Dict[str, Any]:
-        """接收松果 CAM 上传的录音 WAV，执行 ASR 转写后进入交互管线."""
         recognized = self.speech_engine.transcribe_wav(wav_bytes, fallback_text=fallback_text)
         if not recognized:
             self._emit_ui(
                 state=RobotState.IDLE,
                 emotion=Emotion.CURIOUS.value,
-                subtitle_user="(未听清语音)",
-                subtitle_ai="咦，刚刚环境有点吵没听清，可以再说一遍吗？",
+                subtitle_user="(车内噪音较大未听清)",
+                subtitle_ai="咦，刚刚路噪有点大没听清，老司机可以再说一遍吗？",
                 source_engine="asr_empty",
             )
-            return {
-                "ok": False,
-                "error": "asr_empty",
-                "ui_state": self.ui_frame.to_dict(),
-            }
-        return self.handle_user_text(recognized, synthesize_audio=synthesize_audio)
+            return {"ok": False, "error": "asr_empty", "ui_state": self.ui_frame.to_dict()}
+        return self.handle_user_text(
+            recognized, synthesize_audio=synthesize_audio, image_bytes=image_bytes
+        )
+
+    # ===== 5. ESP32-S3 车载传感器处理与物理重力眼睛 =====
+
+    def _update_imu_eye_physics(self, roll_deg: float, accel_x_g: float, accel_y_g: float) -> None:
+        self.imu_eye_x = max(-1.0, min(1.0, (roll_deg / 30.0) + accel_y_g * 0.9))
+        self.imu_eye_y = max(-1.0, min(1.0, -accel_x_g * 0.85))
+        self.imu_tilt_deg = max(-16.0, min(16.0, roll_deg * 0.45 + accel_y_g * 10.0))
 
     def handle_sensor_message(
         self,
         msg: Dict[str, Any],
         synthesize_audio: bool = True,
     ) -> Optional[Dict[str, Any]]:
-        """消费 ESP32-S3 上报的遥测与传感器触发事件（VL53L0X / MPU6050 / 触摸）."""
         msg_type = msg.get("type")
         data = msg.get("data") or {}
         now = time.time()
@@ -274,27 +788,81 @@ class InteractionOrchestrator:
                 self.sensor.distance_mm = int(data.get("distance_mm", self.sensor.distance_mm))
                 self.sensor.roll_deg = float(data.get("roll", self.sensor.roll_deg))
                 self.sensor.pitch_deg = float(data.get("pitch", self.sensor.pitch_deg))
-                self.sensor.yaw_servo = int(data.get("yaw_servo", self.sensor.yaw_servo))
-                self.sensor.pitch_servo = int(data.get("pitch_servo", self.sensor.pitch_servo))
+                self.sensor.accel_x_g = float(data.get("accel_x", self.sensor.accel_x_g))
+                self.sensor.accel_y_g = float(data.get("accel_y", self.sensor.accel_y_g))
+                self.sensor.accel_z_g = float(data.get("accel_z", self.sensor.accel_z_g))
                 self.sensor.vbat = float(data.get("vbat", self.sensor.vbat))
                 self.sensor.updated_at = now
+                self._update_imu_eye_physics(
+                    self.sensor.roll_deg, self.sensor.accel_x_g, self.sensor.accel_y_g
+                )
+                load_info = self.muse.update_driving_load(
+                    roll_deg=self.sensor.roll_deg,
+                    accel_x_g=self.sensor.accel_x_g,
+                    accel_y_g=self.sensor.accel_y_g,
+                    shake=False,
+                    hazard_active=self.active_hazard is not None,
+                )
+                self.ui_frame.imu_eye_x = self.imu_eye_x
+                self.ui_frame.imu_eye_y = self.imu_eye_y
+                self.ui_frame.imu_tilt_deg = self.imu_tilt_deg
+                self.ui_frame.driving_load = load_info["driving_load"]
+                self.ui_frame.driving_load_reason = load_info["reason"]
+                self.ui_frame.pending_muse = load_info["pending_task"]
 
-            # 若遥测发现剧烈倾斜超阈值，自动升级为 imu_alert
+            # 检测到点烟器断电信号（如电压骤降触发熄火）
+            if data.get("acc_power") is False:
+                return self.handle_engine_off(trigger="acc_drop", synthesize_audio=synthesize_audio)
+
+            # 驾驶从高负荷恢复平稳 -> 自动播报刚才暂缓的 Muse 授权提示
+            if load_info.get("became_safe_for_prompt") and load_info.get("pending_task"):
+                pt = load_info["pending_task"]
+                intent = LLMIntentOutput(
+                    reply=f"车辆已恢复平稳。{pt['confirm_speech']}",
+                    emotion=Emotion.CURIOUS.value,
+                    actions=["look_left", "nod"],
+                    light={"mode": LightMode.BREATHE.value, "color": "#00E5FF", "brightness": 78},
+                    expect_followup=True,
+                    source="muse:safe_resume",
+                )
+                return self._dispatch_intent(
+                    intent,
+                    user_text="[驾驶平稳 · 恢复 Muse 确认]",
+                    synthesize_audio=synthesize_audio,
+                    journal_category="muse",
+                )
+
+            if self.sensor.accel_x_g <= -self.imu_brake_g:
+                return self._trigger_reflex("hard_brake", data, synthesize_audio=synthesize_audio)
+            if self.sensor.accel_x_g >= self.imu_brake_g:
+                return self._trigger_reflex("rapid_accel", data, synthesize_audio=synthesize_audio)
             if (
                 abs(self.sensor.roll_deg) > self.imu_tilt_alert_deg
                 or abs(self.sensor.pitch_deg) > self.imu_tilt_alert_deg
+                or abs(self.sensor.accel_z_g - 1.0) >= self.imu_bump_g
             ):
-                return self._trigger_reflex("imu_alert", data, synthesize_audio=synthesize_audio)
+                return self._trigger_reflex("rough_bump", data, synthesize_audio=synthesize_audio)
             return None
 
         if msg_type == "event":
             ev = str(msg.get("event", "")).strip().lower()
+            if ev == "engine_off":
+                return self.handle_engine_off(trigger="esp32_sensor", synthesize_audio=synthesize_audio)
             with self._lock:
-                if ev == "proximity" and "distance_mm" in data:
+                if ev in ("proximity", "wave") and "distance_mm" in data:
                     self.sensor.distance_mm = int(data["distance_mm"])
-                elif ev == "imu_alert":
+                elif ev in ("hard_brake", "rapid_accel", "rough_bump", "imu_alert"):
                     self.sensor.shake = bool(data.get("shake", True))
                     self.sensor.roll_deg = float(data.get("roll", self.sensor.roll_deg))
+                    self.sensor.accel_x_g = float(data.get("accel_x", self.sensor.accel_x_g))
+                    self._update_imu_eye_physics(
+                        self.sensor.roll_deg, self.sensor.accel_x_g, float(data.get("accel_y", 0.0))
+                    )
+                    self.muse.update_driving_load(
+                        roll_deg=self.sensor.roll_deg,
+                        accel_x_g=self.sensor.accel_x_g,
+                        shake=True,
+                    )
                 elif ev == "touch":
                     self.sensor.touch_pressed = bool(data.get("pressed", True))
                 self.sensor.updated_at = now
@@ -309,12 +877,17 @@ class InteractionOrchestrator:
         synthesize_audio: bool = True,
     ) -> Optional[Dict[str, Any]]:
         now = time.time()
-        cd = self.cooldowns.get(event_name, 5.0)
+        cd = self.cooldowns.get(event_name, 3.5)
         last_ts = self._last_reflex_ts.get(event_name, 0.0)
         if now - last_ts < cd:
             return None
 
-        # 靠近打招呼仅在待机 IDLE 时触发，避免打断正在进行的对话
+        # 【核心专利 1】：存在待授权 Muse 事务时，VL53L0X 挥手或顶部轻拍直接免视物理授权执行！
+        if event_name in ("wave", "touch") and self.muse.has_pending_approval():
+            self._last_reflex_ts[event_name] = now
+            method = "挥手盲操" if event_name == "wave" else "顶部轻拍"
+            return self.approve_muse_task(method=method, synthesize_audio=synthesize_audio)
+
         if event_name == "proximity":
             dist = int(data.get("distance_mm", 300))
             if dist > self.proximity_greet_mm or self.state not in (
@@ -323,24 +896,55 @@ class InteractionOrchestrator:
             ):
                 return None
 
+        if event_name == "wave" and self.state == RobotState.SPEAKING:
+            self._last_reflex_ts[event_name] = now
+            with self._lock:
+                self.muted = True
+                self._speaking_until = 0.0
+            self._emit_ui(
+                state=RobotState.IDLE,
+                emotion=Emotion.SHY.value,
+                subtitle_user="[挥手盲操: 一键静音]",
+                subtitle_ai="嘘，已为你立刻静音，专心开车哦！",
+                source_engine="reflex:wave_mute",
+            )
+            return {"ok": True, "muted": True, "ui_state": self.ui_frame.to_dict()}
+
         reflex_intent = build_sensor_reflex(event_name, data)
         if reflex_intent is None:
             return None
 
         self._last_reflex_ts[event_name] = now
         label_map = {
-            "touch": "[传感器: 摸头触发]",
-            "proximity": f"[传感器: 有人靠近 {data.get('distance_mm', 280)}mm]",
-            "imu_alert": "[传感器: 姿态摇晃告警]",
+            "touch": "[摸头解压]",
+            "proximity": f"[上车迎宾 {data.get('distance_mm', 280)}mm]",
+            "wave": "[挥手盲操 · 前视旅拍]",
+            "hard_brake": "[MPU6050 急刹感知]",
+            "rapid_accel": "[MPU6050 急加速推背]",
+            "rough_bump": "[MPU6050 路面颠簸]",
+            "imu_alert": "[MPU6050 剧烈摇晃]",
         }
         return self._dispatch_intent(
             reflex_intent,
             user_text=label_map.get(event_name, f"[传感器: {event_name}]"),
             synthesize_audio=synthesize_audio,
+            journal_category=event_name,
         )
 
     def trigger_demo_scene(self, scene_id: str, synthesize_audio: bool = True) -> Dict[str, Any]:
-        """触发比赛现场备用演示剧本（配合成员5：济宁下小雨）."""
+        if scene_id == "hazard_tree":
+            return self.scan_distant_hazard(simulated_hazard="fallen_tree", synthesize_audio=synthesize_audio)
+        if scene_id == "hazard_landslide":
+            return self.scan_distant_hazard(simulated_hazard="landslide", synthesize_audio=synthesize_audio)
+        if scene_id == "engine_off":
+            return self.handle_engine_off(trigger="demo", synthesize_audio=synthesize_audio)
+        if scene_id == "road_vision":
+            return self.handle_vision_query(
+                prompt="帮我看看车头前方道路和周围环境，并拍张照存入行车手账！",
+                save_snapshot=True,
+                synthesize_audio=synthesize_audio,
+            )
+
         intent = DEMO_SCENES.get(scene_id)
         if intent is None:
             return {"ok": False, "error": f"unknown_scene:{scene_id}"}
@@ -348,19 +952,126 @@ class InteractionOrchestrator:
             intent,
             user_text=f"[演示剧本: {scene_id}]",
             synthesize_audio=synthesize_audio,
+            journal_category="hard_brake" if scene_id == "brake_alert" else "demo",
         )
+
+    # ===== 6. 账号、模型商、导航 Key 与 Muse Webhook 配置热切换 =====
+
+    def get_settings_payload(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "account": dict(self.account),
+                "active_provider": self.llm_engine.active_provider,
+                "active_provider_label": self.llm_engine.get_active_label(),
+                "providers": self.llm_engine.list_provider_summaries(),
+                "navigation": {
+                    "amap_key_configured": bool(self.nav.amap_key),
+                    "origin_city": self.nav.origin_city,
+                    "origin_coord": self.nav.origin_coord,
+                    "active_trip": self.nav.active_trip,
+                },
+                "muse_agent": {
+                    "webhook_url": self.muse.webhook_url,
+                    "webhook_type": self.muse.webhook_type,
+                    "webhook_configured": bool(self.muse.webhook_url),
+                },
+                "reminders": self.reminders.get_state(),
+            }
+
+    def update_settings(self, patch: Dict[str, Any], persist: bool = True) -> Dict[str, Any]:
+        with self._lock:
+            acc_patch = patch.get("account")
+            if isinstance(acc_patch, dict):
+                for k in ("logged_in", "username", "car_model"):
+                    if k in acc_patch:
+                        self.account[k] = acc_patch[k]
+
+            new_active = patch.get("active_provider")
+            providers_cfg = self.cfg.setdefault("ai_backends", {}).setdefault("providers", {})
+            if isinstance(new_active, str) and (new_active in providers_cfg or new_active == "offline"):
+                self.cfg["ai_backends"]["active_provider"] = new_active
+                self.account["active_provider"] = new_active
+
+            p_updates = patch.get("providers")
+            if isinstance(p_updates, dict):
+                for pid, pdata in p_updates.items():
+                    if pid in providers_cfg and isinstance(pdata, dict):
+                        for field_name in ("base_url", "model", "vision_model", "enabled", "supports_vision"):
+                            if field_name in pdata and pdata[field_name] is not None:
+                                providers_cfg[pid][field_name] = pdata[field_name]
+                        if "api_key" in pdata and str(pdata["api_key"]).strip():
+                            providers_cfg[pid]["api_key"] = str(pdata["api_key"]).strip()
+
+            nav_patch = patch.get("navigation")
+            if isinstance(nav_patch, dict):
+                nav_cfg = self.cfg.setdefault("navigation", {})
+                for k in ("origin_city", "origin_coord"):
+                    if k in nav_patch and nav_patch[k] is not None:
+                        nav_cfg[k] = str(nav_patch[k]).strip()
+                if "amap_key" in nav_patch and str(nav_patch["amap_key"]).strip():
+                    nav_cfg["amap_key"] = str(nav_patch["amap_key"]).strip()
+                self.nav.reload(self.cfg)
+
+            muse_patch = patch.get("muse_agent")
+            if isinstance(muse_patch, dict):
+                m_cfg = self.cfg.setdefault("muse_agent", {})
+                if "webhook_url" in muse_patch:
+                    m_cfg["webhook_url"] = str(muse_patch["webhook_url"]).strip()
+                if "webhook_type" in muse_patch:
+                    m_cfg["webhook_type"] = str(muse_patch["webhook_type"]).strip()
+                self.muse.reload(self.cfg)
+
+            self.llm_engine.reload(self.cfg)
+            self.ui_frame.active_provider = self.llm_engine.active_provider
+            self.ui_frame.active_provider_label = self.llm_engine.get_active_label()
+
+            if persist:
+                save_runtime_profile(
+                    self.cfg,
+                    {
+                        "account": self.account,
+                        "ai_backends": {
+                            "active_provider": self.cfg["ai_backends"]["active_provider"],
+                            "providers": providers_cfg,
+                        },
+                        "navigation": self.cfg.get("navigation", {}),
+                        "muse_agent": self.cfg.get("muse_agent", {}),
+                    },
+                )
+
+            return self.get_settings_payload()
+
+    def test_provider(self, provider_id: str) -> Dict[str, Any]:
+        return self.llm_engine.test_provider(provider_id)
+
+    def summarize_journal(self) -> Dict[str, Any]:
+        prompt_text = self.journal.build_summary_prompt_text()
+        summary_res = self.llm_engine.summarize_trip_journal(prompt_text)
+        with self._lock:
+            self.journal.last_summary = summary_res
+        return {"ok": True, **summary_res, "journal": self.journal.get_payload()}
 
     def get_status_snapshot(self) -> Dict[str, Any]:
         with self._lock:
             return {
                 "ok": True,
                 "robot_name": self.robot_name,
+                "product_mode": "gasoline_car_copilot",
+                "has_gimbal": False,
+                "account": dict(self.account),
                 "ui_state": self.ui_frame.to_dict(),
                 "sensor": self.sensor.__dict__,
+                "muse": self.muse.get_state(),
+                "reminders": self.reminders.get_state(),
+                "navigation": self.nav.active_trip,
+                "active_hazard": self.active_hazard,
                 "last_esp32_frame": (
                     self.last_esp32_frame.to_dict() if self.last_esp32_frame else None
                 ),
                 "history_turns": len(self.history) // 2,
+                "journal_stats": dict(self.journal.stats),
+                "smoothness_score": self.journal.compute_smoothness_score(),
                 "esp32_simulator": (
                     self.esp32_transport.get_simulator_state()
                     if hasattr(self.esp32_transport, "get_simulator_state")

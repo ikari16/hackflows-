@@ -1,17 +1,18 @@
-"""AI 指令 -> 标准 ESP32-S3 硬件动作编译器（含语义动作宏展开与 MG90S 舵机防堵转安全限幅）."""
+"""AI 意图 -> 屏幕拟人动效（FaceMotion）+ ESP32-S3 氛围灯光/状态标准帧编译器（无云台精简版）."""
 
 from __future__ import annotations
 
 import itertools
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from robot_ai.protocol.schemas import (
     Esp32CommandFrame,
-    GimbalKeyframe,
+    FaceMotion,
     LLMIntentOutput,
     LightCommand,
     LightMode,
+    RobotState,
 )
 
 # 常用中英文颜色名 -> RGB 映射词典
@@ -58,48 +59,23 @@ COLOR_MAP: Dict[str, Tuple[int, int, int]] = {
     "金色": (255, 195, 20),
 }
 
-# 标准语义动作宏定义表: (yaw, pitch, speed_deg_s, hold_ms)
-ACTION_MACROS: Dict[str, List[Tuple[int, int, int, int]]] = {
-    "reset": [(90, 90, 95, 0)],
-    "nod": [
-        (90, 108, 140, 170),
-        (90, 74, 150, 190),
-        (90, 104, 140, 150),
-        (90, 92, 120, 0),
-    ],
-    "shake_head": [
-        (114, 90, 150, 170),
-        (66, 90, 150, 170),
-        (108, 90, 140, 150),
-        (90, 90, 120, 0),
-    ],
-    "look_left": [(135, 95, 100, 0)],
-    "look_right": [(45, 95, 100, 0)],
-    "look_up": [(90, 120, 95, 0)],
-    "look_down": [(90, 62, 85, 0)],
-    "curious_tilt": [
-        (106, 110, 105, 320),
-        (96, 104, 85, 0),
-    ],
-    "happy_dance": [
-        (120, 110, 155, 210),
-        (60, 110, 155, 210),
-        (115, 96, 145, 190),
-        (65, 96, 145, 190),
-        (90, 96, 120, 0),
-    ],
-    "affection_rub": [
-        (105, 106, 95, 240),
-        (75, 106, 95, 240),
-        (90, 100, 85, 0),
-    ],
-    "scan_around": [
-        (140, 98, 90, 450),
-        (40, 98, 90, 450),
-        (90, 112, 95, 300),
-        (90, 92, 90, 0),
-    ],
-    "sleep_bow": [(90, 55, 55, 0)],
+# 无云台方案：语义动作宏 -> 屏幕大眼睛瞳孔视线与 Q 弹表情动效
+FACE_MOTION_MACROS: Dict[str, FaceMotion] = {
+    "idle": FaceMotion(motion="idle", eye_x=0.0, eye_y=0.0, tilt_deg=0.0, duration_ms=600),
+    "reset": FaceMotion(motion="idle", eye_x=0.0, eye_y=0.0, tilt_deg=0.0, duration_ms=600),
+    "nod": FaceMotion(motion="nod", eye_x=0.0, eye_y=0.25, tilt_deg=0.0, duration_ms=950),
+    "shake_head": FaceMotion(motion="shake_head", eye_x=0.0, eye_y=0.0, tilt_deg=4.0, duration_ms=950),
+    "look_left": FaceMotion(motion="look_left", eye_x=-0.75, eye_y=-0.05, tilt_deg=-4.0, duration_ms=1400),
+    "look_right": FaceMotion(motion="look_right", eye_x=0.75, eye_y=-0.05, tilt_deg=4.0, duration_ms=1400),
+    "look_up": FaceMotion(motion="look_up", eye_x=0.0, eye_y=-0.7, tilt_deg=0.0, duration_ms=1200),
+    "look_down": FaceMotion(motion="look_down", eye_x=0.0, eye_y=0.7, tilt_deg=0.0, duration_ms=1200),
+    "curious_tilt": FaceMotion(motion="curious_tilt", eye_x=-0.25, eye_y=-0.15, tilt_deg=-8.0, duration_ms=1300),
+    "happy_dance": FaceMotion(motion="happy_dance", eye_x=0.0, eye_y=-0.1, tilt_deg=6.0, duration_ms=1800),
+    "affection_rub": FaceMotion(motion="affection_rub", eye_x=-0.15, eye_y=0.1, tilt_deg=-6.0, duration_ms=1500),
+    "snap_focus": FaceMotion(motion="snap_focus", eye_x=0.0, eye_y=-0.2, tilt_deg=0.0, duration_ms=900),
+    "brake_brace": FaceMotion(motion="brake_brace", eye_x=0.0, eye_y=0.35, tilt_deg=0.0, duration_ms=1400),
+    "dizzy_spin": FaceMotion(motion="dizzy_spin", eye_x=0.0, eye_y=0.0, tilt_deg=12.0, duration_ms=1500),
+    "sleep_bow": FaceMotion(motion="sleep_bow", eye_x=0.0, eye_y=0.5, tilt_deg=0.0, duration_ms=1200),
 }
 
 VALID_LIGHT_MODES = {m.value for m in LightMode}
@@ -131,42 +107,13 @@ def parse_color_to_rgb(color_val: Any) -> Tuple[int, int, int]:
 
 
 class ActionCompiler:
-    """将大模型或快反规则的高层意图安全编译为 ESP32-S3 标准 JSON Lines 控制帧."""
+    """将大模型/快反意图编译为 (FaceMotion 屏幕动效, Esp32CommandFrame 灯光与状态同步帧)."""
 
     def __init__(self, hardware_cfg: Dict[str, Any]) -> None:
         self._seq_counter = itertools.count(1)
-        g = hardware_cfg.get("gimbal_limits", {})
-        self.yaw_min: int = int(g.get("yaw_min", 20))
-        self.yaw_max: int = int(g.get("yaw_max", 160))
-        self.yaw_center: int = int(g.get("yaw_center", 90))
-        self.pitch_min: int = int(g.get("pitch_min", 50))
-        self.pitch_max: int = int(g.get("pitch_max", 130))
-        self.pitch_center: int = int(g.get("pitch_center", 90))
-        self.speed_min: int = int(g.get("speed_min", 30))
-        self.speed_max: int = int(g.get("speed_max", 180))
-        self.speed_default: int = int(g.get("speed_default", 100))
-        self.invert_yaw: bool = bool(g.get("invert_yaw", False))
-        self.invert_pitch: bool = bool(g.get("invert_pitch", False))
-
-        l = hardware_cfg.get("light_limits", {})
-        self.max_brightness: int = int(l.get("max_brightness", 85))
-        self.default_brightness: int = int(l.get("default_brightness", 70))
-
-    def clamp_yaw(self, yaw: float | int) -> int:
-        val = int(round(float(yaw)))
-        if self.invert_yaw:
-            val = 2 * self.yaw_center - val
-        return max(self.yaw_min, min(self.yaw_max, val))
-
-    def clamp_pitch(self, pitch: float | int) -> int:
-        val = int(round(float(pitch)))
-        if self.invert_pitch:
-            val = 2 * self.pitch_center - val
-        return max(self.pitch_min, min(self.pitch_max, val))
-
-    def clamp_speed(self, speed: float | int) -> int:
-        val = int(round(float(speed)))
-        return max(self.speed_min, min(self.speed_max, val))
+        l_cfg = hardware_cfg.get("light_limits", {})
+        self.max_brightness: int = int(l_cfg.get("max_brightness", 85))
+        self.default_brightness: int = int(l_cfg.get("default_brightness", 70))
 
     def clamp_brightness(self, brightness: float | int) -> int:
         val = int(round(float(brightness)))
@@ -175,49 +122,20 @@ class ActionCompiler:
     def compile(
         self,
         intent: LLMIntentOutput,
-        current_yaw: int = 90,
-        current_pitch: int = 90,
-    ) -> Esp32CommandFrame:
-        """将高层语义意图编译为经过限幅校验的 ESP32CommandFrame."""
+        target_state: str = RobotState.SPEAKING.value,
+    ) -> Tuple[FaceMotion, Esp32CommandFrame]:
+        """返回 (屏幕瞳孔/表情动效, ESP32-S3 标准 JSON Lines 控制帧)."""
         seq = next(self._seq_counter)
-        keyframes: List[GimbalKeyframe] = []
 
-        # 1. 优先处理显式角度或相对偏移指令
-        if isinstance(intent.gimbal, dict) and intent.gimbal:
-            g = intent.gimbal
-            if "delta_yaw" in g or "delta_pitch" in g:
-                raw_yaw = current_yaw + int(g.get("delta_yaw", 0))
-                raw_pitch = current_pitch + int(g.get("delta_pitch", 0))
-            else:
-                raw_yaw = g.get("yaw", current_yaw)
-                raw_pitch = g.get("pitch", current_pitch)
-            raw_speed = g.get("speed", self.speed_default)
-            hold_ms = max(0, min(5000, int(g.get("hold_ms", 0))))
-            keyframes.append(
-                GimbalKeyframe(
-                    yaw=self.clamp_yaw(raw_yaw),
-                    pitch=self.clamp_pitch(raw_pitch),
-                    speed=self.clamp_speed(raw_speed),
-                    hold_ms=hold_ms,
-                )
-            )
+        # 1. 编译屏幕虚拟动效（取首个识别到的动作宏，否则默认为轻点头）
+        face_motion = FACE_MOTION_MACROS["nod"]
+        for action_name in intent.actions or []:
+            key = str(action_name).strip().lower()
+            if key in FACE_MOTION_MACROS:
+                face_motion = FACE_MOTION_MACROS[key]
+                break
 
-        # 2. 展开语义动作宏序列（最多允许单次串联 3 个宏防止动作过长）
-        for action_name in (intent.actions or [])[:3]:
-            macro = ACTION_MACROS.get(str(action_name).strip().lower())
-            if not macro:
-                continue
-            for yaw, pitch, speed, hold_ms in macro:
-                keyframes.append(
-                    GimbalKeyframe(
-                        yaw=self.clamp_yaw(yaw),
-                        pitch=self.clamp_pitch(pitch),
-                        speed=self.clamp_speed(speed),
-                        hold_ms=max(0, int(hold_ms)),
-                    )
-                )
-
-        # 3. 编译并归一化 WS2812 灯光指令
+        # 2. 编译 WS2812 车内氛围灯与警示灯
         light_cmd: Optional[LightCommand] = None
         if isinstance(intent.light, dict) and intent.light:
             raw_mode = str(intent.light.get("mode", LightMode.SOLID.value)).strip().lower()
@@ -243,17 +161,28 @@ class ActionCompiler:
                     period_ms=period_ms,
                 )
 
-        return Esp32CommandFrame(
+        # 3. 提示蜂鸣器类型（可选外设）
+        buzzer: Optional[str] = None
+        if intent.source.startswith("hazard:") and intent.source != "hazard:clear":
+            buzzer = "hazard"
+        elif intent.source.startswith("reflex:hard_brake") or intent.source == "demo:brake_alert":
+            buzzer = "alert"
+        elif intent.source.startswith("parking:"):
+            buzzer = "remind"
+        elif intent.save_snapshot:
+            buzzer = "snap"
+        elif intent.source.startswith("wake:"):
+            buzzer = "wake"
+
+        esp_frame = Esp32CommandFrame(
             seq=seq,
             type="cmd",
-            keyframes=keyframes if keyframes else None,
             light=light_cmd,
+            state=target_state,
+            emotion=intent.emotion,
+            buzzer=buzzer,
         )
+        return face_motion, esp_frame
 
-    def build_emergency_stop(self, reset_gimbal: bool = True) -> Esp32CommandFrame:
-        """构建急停与安全归中帧."""
-        return Esp32CommandFrame(
-            seq=next(self._seq_counter),
-            type="stop",
-            reset_gimbal=reset_gimbal,
-        )
+    def build_emergency_stop(self) -> Esp32CommandFrame:
+        return Esp32CommandFrame(seq=next(self._seq_counter), type="stop")

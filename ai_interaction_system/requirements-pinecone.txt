@@ -1,4 +1,6 @@
-# 松果 CAM 前端采集与离线语音唤醒依赖
+# 松果 CAM 前端采集、后置视觉与离线语音唤醒依赖
 sounddevice>=0.4.6
 sherpa-onnx>=1.10.16
 pyserial>=3.5
+# 用于松果 CAM 后置固定视角摄像头抓拍前路画面（也可改用系统 fswebcam/ffmpeg）
+opencv-python-headless>=4.8.0

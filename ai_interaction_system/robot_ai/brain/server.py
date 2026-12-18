@@ -1,4 +1,4 @@
-"""华硕 GX10 超算端 AI 决策网关 HTTP 服务（零第三方库依赖，支持松果 CAM 与调试台并发调用）."""
+"""燃油车 AI 行动副驾核心 HTTP 网关服务（零第三方依赖：既可直跑在松果 CAM，也可部署于华硕 GX10 私有超算）."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import threading
+import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class GX10BrainServer:
-    """运行在华硕 GX10 超算上的多线程 AI 网关服务."""
+    """多线程 AI 交互网关服务（交互、后置看前路、远距突发路障、类 Muse 代理、下车清单、导航、账号热切换与手账）."""
 
     def __init__(
         self,
@@ -35,7 +36,7 @@ class GX10BrainServer:
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, fmt: str, *args: Any) -> None:
-                logger.debug("GX10 HTTP: " + fmt, *args)
+                logger.debug("Brain HTTP: " + fmt, *args)
 
             def _send_json(self, payload: Dict[str, Any], status: int = HTTPStatus.OK) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -45,6 +46,16 @@ class GX10BrainServer:
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def _send_bytes(
+                self, raw: bytes, content_type: str, status: int = HTTPStatus.OK
+            ) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(raw)
 
@@ -63,12 +74,43 @@ class GX10BrainServer:
                 self.end_headers()
 
             def do_GET(self) -> None:  # noqa: N802
-                if self.path in ("/health", "/api/v1/state"):
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                query = urllib.parse.parse_qs(parsed.query)
+
+                if path in ("/health", "/api/v1/state"):
                     self._send_json(orch.get_status_snapshot())
                     return
+                if path == "/api/v1/settings":
+                    self._send_json(orch.get_settings_payload())
+                    return
+                if path == "/api/v1/reminders":
+                    self._send_json(orch.reminders.get_state())
+                    return
+                if path == "/api/v1/muse":
+                    self._send_json({"ok": True, **orch.muse.get_state()})
+                    return
+                if path == "/api/v1/journal":
+                    self._send_json(orch.journal.get_payload())
+                    return
+                if path == "/api/v1/audio/latest":
+                    since_id = int(query.get("since_id", ["0"])[0])
+                    self._send_json(orch.get_latest_audio(since_id=since_id))
+                    return
+                if path.startswith("/api/v1/snapshots/"):
+                    fname = path.split("/api/v1/snapshots/", 1)[1]
+                    snap_path = orch.journal.get_snapshot_path(fname)
+                    if snap_path is not None:
+                        self._send_bytes(snap_path.read_bytes(), "image/jpeg")
+                        return
+                    self._send_json({"ok": False, "error": "snapshot_not_found"}, HTTPStatus.NOT_FOUND)
+                    return
+
                 self._send_json({"ok": False, "error": "not_found"}, status=HTTPStatus.NOT_FOUND)
 
             def do_POST(self) -> None:  # noqa: N802
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
                 try:
                     body = self._read_json()
                 except json.JSONDecodeError:
@@ -80,45 +122,148 @@ class GX10BrainServer:
 
                 synth = bool(body.get("synthesize_audio", True))
 
-                if self.path == "/api/v1/interact/wake":
-                    res = orch.handle_wake(
-                        trigger=str(body.get("trigger", "voice")),
-                        synthesize_audio=synth,
+                if path == "/api/v1/interact/wake":
+                    self._send_json(
+                        orch.handle_wake(
+                            trigger=str(body.get("trigger", "voice")),
+                            synthesize_audio=synth,
+                        )
                     )
-                    self._send_json(res)
                     return
 
-                if self.path == "/api/v1/interact/text":
-                    res = orch.handle_user_text(
-                        text=str(body.get("text", "")),
-                        synthesize_audio=synth,
+                if path == "/api/v1/interact/text":
+                    img_b64 = str(body.get("image_base64", ""))
+                    img_bytes = base64.b64decode(img_b64) if img_b64 else None
+                    self._send_json(
+                        orch.handle_user_text(
+                            text=str(body.get("text", "")),
+                            synthesize_audio=synth,
+                            image_bytes=img_bytes,
+                        )
                     )
-                    self._send_json(res)
                     return
 
-                if self.path == "/api/v1/interact/voice":
+                if path == "/api/v1/interact/vision":
+                    img_b64 = str(body.get("image_base64", ""))
+                    img_bytes = base64.b64decode(img_b64) if img_b64 else None
+                    self._send_json(
+                        orch.handle_vision_query(
+                            prompt=str(body.get("prompt", "请帮我看看车头前方画面里有什么")),
+                            image_bytes=img_bytes,
+                            save_snapshot=bool(body.get("save_snapshot", True)),
+                            synthesize_audio=synth,
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/hazard/scan":
+                    img_b64 = str(body.get("image_base64", ""))
+                    img_bytes = base64.b64decode(img_b64) if img_b64 else None
+                    sim = body.get("simulated_hazard")
+                    self._send_json(
+                        orch.scan_distant_hazard(
+                            image_bytes=img_bytes,
+                            simulated_hazard=str(sim) if sim else None,
+                            synthesize_audio=synth,
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/interact/voice":
                     wav_b64 = str(body.get("audio_base64", ""))
                     wav_bytes = base64.b64decode(wav_b64) if wav_b64 else b""
-                    fallback_text = str(body.get("fallback_text", ""))
-                    res = orch.handle_voice_wav(
-                        wav_bytes=wav_bytes,
-                        fallback_text=fallback_text,
-                        synthesize_audio=synth,
-                    )
-                    self._send_json(res)
-                    return
-
-                if self.path == "/api/v1/sensor/event":
-                    res = orch.handle_sensor_message(body, synthesize_audio=synth)
+                    img_b64 = str(body.get("image_base64", ""))
+                    img_bytes = base64.b64decode(img_b64) if img_b64 else None
                     self._send_json(
-                        res if res is not None else {"ok": True, "triggered": False}
+                        orch.handle_voice_wav(
+                            wav_bytes=wav_bytes,
+                            fallback_text=str(body.get("fallback_text", "")),
+                            synthesize_audio=synth,
+                            image_bytes=img_bytes,
+                        )
                     )
                     return
 
-                if self.path == "/api/v1/demo/trigger":
+                if path == "/api/v1/interact/playback_done":
+                    self._send_json(orch.notify_playback_done())
+                    return
+
+                if path == "/api/v1/sensor/event":
+                    res = orch.handle_sensor_message(body, synthesize_audio=synth)
+                    self._send_json(res if res is not None else {"ok": True, "triggered": False})
+                    return
+
+                if path == "/api/v1/parking/engine_off":
+                    self._send_json(
+                        orch.handle_engine_off(
+                            trigger=str(body.get("trigger", "api")),
+                            synthesize_audio=synth,
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/reminders":
+                    action = str(body.get("action", "update_permanent"))
+                    if action == "add_temp":
+                        orch.reminders.add_temp_item(
+                            name=str(body.get("name", "")),
+                            location=str(body.get("location", "")),
+                            source="manual_ui",
+                        )
+                        self._send_json(orch.reminders.get_state())
+                    elif action == "add_todo":
+                        orch.reminders.add_todo(text=str(body.get("text", "")))
+                        self._send_json(orch.reminders.get_state())
+                    elif action == "toggle_todo":
+                        self._send_json(
+                            orch.reminders.toggle_todo(str(body.get("id", "")), body.get("done"))
+                        )
+                    elif action == "delete":
+                        self._send_json(orch.reminders.delete_item(str(body.get("id", ""))))
+                    else:
+                        self._send_json(
+                            orch.reminders.update_permanent_items(
+                                items=body.get("permanent_items"),
+                                remind_style=body.get("remind_style"),
+                            )
+                        )
+                    return
+
+                if path == "/api/v1/muse/approve":
+                    self._send_json(
+                        orch.approve_muse_task(
+                            method=str(body.get("method", "manual_ui")),
+                            synthesize_audio=synth,
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/muse/cancel":
+                    self._send_json(orch.cancel_muse_task(synthesize_audio=synth))
+                    return
+
+                if path == "/api/v1/nav/route":
+                    trip = orch.nav.plan_route(str(body.get("destination", "目的地")))
+                    self._send_json(trip)
+                    return
+
+                if path == "/api/v1/demo/trigger":
                     scene = str(body.get("scene", "intro"))
-                    res = orch.trigger_demo_scene(scene, synthesize_audio=synth)
-                    self._send_json(res)
+                    self._send_json(orch.trigger_demo_scene(scene, synthesize_audio=synth))
+                    return
+
+                if path == "/api/v1/settings":
+                    persist = bool(body.get("persist", True))
+                    self._send_json(orch.update_settings(body, persist=persist))
+                    return
+
+                if path == "/api/v1/settings/test":
+                    pid = str(body.get("provider_id", orch.llm_engine.active_provider))
+                    self._send_json(orch.test_provider(pid))
+                    return
+
+                if path == "/api/v1/journal/summarize":
+                    self._send_json(orch.summarize_journal())
                     return
 
                 self._send_json({"ok": False, "error": "not_found"}, status=HTTPStatus.NOT_FOUND)
@@ -126,22 +271,21 @@ class GX10BrainServer:
         return Handler
 
     def start_background(self) -> int:
-        """在后台守护线程中启动 HTTP 服务并返回实际绑定端口."""
         self._httpd = ThreadingHTTPServer((self.host, self.port), self._make_handler())
         self.port = int(self._httpd.server_address[1])
         self._thread = threading.Thread(
             target=self._httpd.serve_forever,
-            name="GX10BrainServer",
+            name="BrainGatewayServer",
             daemon=True,
         )
         self._thread.start()
-        logger.info("华硕 GX10 AI 决策网关已启动: http://%s:%d", self.host, self.port)
+        logger.info("AI 副驾核心网关已启动: http://%s:%d", self.host, self.port)
         return self.port
 
     def serve_forever(self) -> None:
         self._httpd = ThreadingHTTPServer((self.host, self.port), self._make_handler())
         self.port = int(self._httpd.server_address[1])
-        logger.info("华硕 GX10 AI 决策网关监听中: http://%s:%d", self.host, self.port)
+        logger.info("AI 副驾核心网关监听中: http://%s:%d", self.host, self.port)
         self._httpd.serve_forever()
 
     def stop(self) -> None:

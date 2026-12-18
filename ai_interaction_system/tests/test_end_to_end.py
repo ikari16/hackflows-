@@ -1,4 +1,4 @@
-"""全链路单元测试与三端协同端到端集成测试套件."""
+"""全链路单元测试与燃油车 AI 行动副驾端到端集成测试套件（含远距路障预警、Muse 安全门控、下车遗忘清单、导航协作）."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import base64
 import json
 import math
 import sys
+import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
@@ -18,141 +19,121 @@ if str(ROOT_DIR) not in sys.path:
 from robot_ai.brain.action_compiler import ActionCompiler, parse_color_to_rgb
 from robot_ai.brain.fast_rules import FastRuleMatcher
 from robot_ai.brain.fsm import InteractionOrchestrator
-from robot_ai.brain.llm_providers import parse_llm_intent
+from robot_ai.brain.llm_providers import MultiProviderAIEngine, parse_llm_intent
 from robot_ai.brain.server import GX10BrainServer
 from robot_ai.config_loader import load_config
 from robot_ai.hardware.transport import SimulatedEsp32Transport
+from robot_ai.net_utils import urlopen_smart
+from robot_ai.pinecone.camera import RearRoadCamera
 from robot_ai.pinecone.client import PineconeVoiceClient
 from robot_ai.pinecone.ui_server import PineconeUIServer
 from robot_ai.pinecone.wake_vad import EnergyVADSegmenter, WakeWordEngine
 from robot_ai.protocol.schemas import LLMIntentOutput, RobotState
 
 
-class TestActionCompilerAndSafety(unittest.TestCase):
-    """验证 AI 意图转标准动作指令编译器与 MG90S 舵机防堵转安全限幅."""
-
+class TestActionCompilerV2(unittest.TestCase):
     def setUp(self) -> None:
-        self.cfg = load_config()
+        self.cfg = load_config(load_runtime=False)
         self.compiler = ActionCompiler(self.cfg["hardware"])
 
-    def test_mg90s_angle_and_brightness_clamping(self) -> None:
-        """越界舵机角度（如 Yaw=240, Pitch=-20）与超高亮度必须被强制钳位到机械安全区间."""
-        unsafe_intent = LLMIntentOutput(
-            reply="测试越界限幅",
-            gimbal={"yaw": 240, "pitch": -20, "speed": 999},
-            light={"mode": "solid", "color": "薄荷绿", "brightness": 100},
-        )
-        frame = self.compiler.compile(unsafe_intent)
-        self.assertIsNotNone(frame.keyframes)
-        kf = frame.keyframes[0]
-        self.assertEqual(kf.yaw, 160)
-        self.assertEqual(kf.pitch, 50)
-        self.assertEqual(kf.speed, 180)
-        self.assertIsNotNone(frame.light)
-        self.assertEqual(frame.light.brightness, 85)
-        self.assertEqual(frame.light.rgb, [60, 255, 170])
-
-    def test_semantic_macro_expansion_and_json_line(self) -> None:
-        """语义动作宏（如 nod 点头）应正确展开为多帧平滑关键帧并输出单行 JSON Lines."""
+    def test_virtual_face_motion_and_esp32_v2_frame(self) -> None:
         intent = LLMIntentOutput(
-            reply="好呀，我点点头！",
-            emotion="happy",
-            actions=["nod"],
-            light={"mode": "breathe", "color": "#FF8800", "brightness": 70},
+            reply="眼睛转向主驾看着你啦！",
+            emotion="curious",
+            actions=["look_left"],
+            light={"mode": "breathe", "color": "薄荷绿", "brightness": 100},
         )
-        frame = self.compiler.compile(intent)
-        self.assertEqual(len(frame.keyframes), 4)
-        line = frame.to_json_line()
-        self.assertTrue(line.endswith("\n"))
-        self.assertEqual(line.count("\n"), 1)
-        parsed = json.loads(line)
-        self.assertEqual(parsed["v"], 1)
-        self.assertEqual(parsed["light"]["rgb"], [255, 136, 0])
+        motion, frame = self.compiler.compile(intent, target_state="SPEAKING")
+        self.assertEqual(motion.motion, "look_left")
+        self.assertLess(motion.eye_x, 0.0)
+        self.assertEqual(frame.v, 2)
+        self.assertEqual(frame.state, "SPEAKING")
+        self.assertEqual(frame.emotion, "curious")
+        self.assertEqual(frame.light.brightness, 85)
 
     def test_color_parsing_variants(self) -> None:
         self.assertEqual(parse_color_to_rgb("#00FF80"), (0, 255, 128))
-        self.assertEqual(parse_color_to_rgb("紫色"), (175, 50, 255))
+        self.assertEqual(parse_color_to_rgb("落日橙"), (255, 105, 25))
         self.assertEqual(parse_color_to_rgb([300, -5, 120]), (255, 0, 120))
 
 
-class TestFastRulesAndLLMParser(unittest.TestCase):
-    """验证 L0 极速快反规则与大模型 JSON 容错解析."""
-
-    def test_compound_light_and_gimbal_fast_rule(self) -> None:
+class TestFastRulesAndMultiProviderRouter(unittest.TestCase):
+    def test_night_mode_and_look_left_fast_rule(self) -> None:
         matcher = FastRuleMatcher()
-        res = matcher.match("把灯调成紫色并向右看")
-        self.assertIsNotNone(res)
-        self.assertEqual(res.source, "fast_rule:control")
-        self.assertIn("look_right", res.actions)
-        self.assertEqual(res.light["color"], "紫色")
+        res1 = matcher.match("开启夜间护眼模式")
+        self.assertIsNotNone(res1)
+        self.assertEqual(res1.light["brightness"], 28)
 
-    def test_relative_degree_fast_rule(self) -> None:
-        matcher = FastRuleMatcher()
-        res = matcher.match("云台向左转30度，抬头15度")
-        self.assertIsNotNone(res)
-        self.assertEqual(res.gimbal["delta_yaw"], 30)
-        self.assertEqual(res.gimbal["delta_pitch"], 15)
+        res2 = matcher.match("把灯调成紫色并看主驾")
+        self.assertIsNotNone(res2)
+        self.assertIn("look_left", res2.actions)
 
-    def test_emotional_chat_bypasses_fast_rule_to_llm(self) -> None:
-        """情感倾诉类语句不应被 L0 硬规则截胡，应返回 None 交由大模型处理."""
+    def test_vision_and_emotional_queries_bypass_fast_rule(self) -> None:
         matcher = FastRuleMatcher()
-        res = matcher.match("我今天心情不好有点难过，调个暖色灯安慰我一下")
-        self.assertIsNone(res)
+        self.assertIsNone(matcher.match("帮我看看前面绿灯没，顺便拍张照"))
+        self.assertIsNone(matcher.match("连续堵车好烦啊，安慰我一下"))
+
+    def test_pinecone_builtin_is_highest_priority_by_default(self) -> None:
+        cfg = load_config(load_runtime=False)
+        engine = MultiProviderAIEngine(cfg)
+        self.assertEqual(engine.active_provider, "pinecone_builtin")
+        chain = engine._build_candidate_chain(require_vision=True)
+        self.assertGreaterEqual(len(chain), 1)
+        self.assertEqual(chain[0].provider_id, "pinecone_builtin")
 
     def test_llm_fenced_json_extraction(self) -> None:
-        raw = '好的，以下是JSON：\n```json\n{"reply":"收到啦！","emotion":"proud","actions":["nod"],"gimbal":null,"light":null,"expect_followup":true}\n```'
-        intent = parse_llm_intent(raw, source="test")
-        self.assertEqual(intent.reply, "收到啦！")
-        self.assertEqual(intent.emotion, "proud")
-        self.assertEqual(intent.actions, ["nod"])
+        raw = '```json\n{"reply":"前方路况畅通哦！","emotion":"happy","actions":["snap_focus"],"light":null,"expect_followup":true,"save_snapshot":true}\n```'
+        intent = parse_llm_intent(raw, source="llm:pinecone_builtin:minicpm-v")
+        self.assertEqual(intent.reply, "前方路况畅通哦！")
+        self.assertTrue(intent.save_snapshot)
 
 
 class TestWakeWordAndVAD(unittest.TestCase):
-    """验证松果 CAM 侧唤醒词切分与能量自适应 VAD 录音截断."""
-
     def test_wake_word_split(self) -> None:
-        cfg = load_config()
+        cfg = load_config(load_runtime=False)
         kws = WakeWordEngine(cfg)
-        woke, rem = kws.match_text_wake("你好小果，帮我打开彩虹灯")
+        woke, rem = kws.match_text_wake("你好小果，看看前面是什么车")
         self.assertTrue(woke)
-        self.assertEqual(rem, "帮我打开彩虹灯")
+        self.assertEqual(rem, "看看前面是什么车")
 
     def test_energy_vad_utterance_segmentation(self) -> None:
         vad = EnergyVADSegmenter(
-            sample_rate=16000,
-            frame_duration_ms=30,
-            rms_threshold=400.0,
-            silence_ms=150,
-            max_record_sec=3.0,
+            sample_rate=16000, frame_duration_ms=30, rms_threshold=400.0, silence_ms=150, max_record_sec=3.0
         )
-        frame_len = 480  # 30ms @ 16kHz
-        silent_frame = array.array("h", [10] * frame_len).tobytes()
-        loud_frame = array.array(
-            "h", [int(4000 * math.sin(i * 0.2)) for i in range(frame_len)]
-        ).tobytes()
-
-        # 构造: 5帧静音 -> 12帧人声 -> 10帧静音(触发句尾截断)
-        stream = [silent_frame] * 5 + [loud_frame] * 12 + [silent_frame] * 10
-        wav_bytes = vad.collect_utterance(iter(stream))
+        frame_len = 480
+        silent = array.array("h", [10] * frame_len).tobytes()
+        loud = array.array("h", [int(4000 * math.sin(i * 0.2)) for i in range(frame_len)]).tobytes()
+        wav_bytes = vad.collect_utterance(iter([silent] * 5 + [loud] * 12 + [silent] * 10))
         self.assertGreater(len(wav_bytes), 44)
         self.assertEqual(wav_bytes[:4], b"RIFF")
 
 
-class TestThreeTierEndToEndIntegration(unittest.TestCase):
-    """启动真实 HTTP 服务验证 [松果 CAM 客户端 + UI] <-> [华硕 GX10 大脑] <-> [ESP32-S3 仿真器] 全链路闭环."""
+class TestGasolineCarEndToEndIntegration(unittest.TestCase):
+    """验证无智驾燃油车 AI 行动副驾全闭环."""
 
     def setUp(self) -> None:
-        self.cfg = load_config()
-        # 强制使用内置离线模型与提示音合成器，保证测试快速确定、不依赖外网
-        self.cfg["ai_backends"]["llm_mode"] = "offline"
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self.cfg = load_config(load_runtime=False)
+        self.cfg["ai_backends"]["active_provider"] = "offline"
         self.cfg["ai_backends"]["tts"]["provider"] = "offline_chime"
+        self.cfg["camera"]["save_dir"] = str(Path(self._tmp_dir.name) / "snaps")
+        self.cfg["reminders"]["store_path"] = str(Path(self._tmp_dir.name) / "reminders.json")
+        self.cfg["system"]["runtime_profile_path"] = str(
+            Path(self._tmp_dir.name) / "runtime_profile.json"
+        )
 
+        self.camera = RearRoadCamera(self.cfg)
         self.esp_sim = SimulatedEsp32Transport()
-        self.orch = InteractionOrchestrator(self.cfg, esp32_transport=self.esp_sim)
+        self.orch = InteractionOrchestrator(
+            self.cfg,
+            esp32_transport=self.esp_sim,
+            camera_capture_fn=lambda: self.camera.capture_jpeg(allow_fallback=True),
+            enable_watchdog=True,
+        )
 
-        self.gx10_srv = GX10BrainServer(self.orch, host="127.0.0.1", port=0)
-        self.gx10_port = self.gx10_srv.start_background()
-        self.cfg["network"]["gx10_url_from_pinecone"] = f"http://127.0.0.1:{self.gx10_port}"
+        self.brain_srv = GX10BrainServer(self.orch, host="127.0.0.1", port=0)
+        self.brain_port = self.brain_srv.start_background()
+        self.cfg["network"]["gx10_url_from_pinecone"] = f"http://127.0.0.1:{self.brain_port}"
 
         self.ui_srv = PineconeUIServer(
             gx10_url=self.cfg["network"]["gx10_url_from_pinecone"],
@@ -160,68 +141,138 @@ class TestThreeTierEndToEndIntegration(unittest.TestCase):
             port=0,
         )
         self.ui_port = self.ui_srv.start_background()
-        self.client = PineconeVoiceClient(self.cfg, enable_speaker=False)
+        self.client = PineconeVoiceClient(self.cfg, enable_speaker=False, camera=self.camera)
 
     def tearDown(self) -> None:
+        self.client.stop_audio_poller()
+        self.orch.close()
         self.ui_srv.stop()
-        self.gx10_srv.stop()
+        self.brain_srv.stop()
         self.esp_sim.close()
+        self._tmp_dir.cleanup()
 
-    def test_full_voice_wake_control_chat_and_sensor_reflex(self) -> None:
-        # 1. 未唤醒时且开启 require_wake_word 应忽略无关杂音
-        ignored = self.client.process_text_utterance("今天天气真好", require_wake_word=True)
-        self.assertIsNone(ignored)
+    def _ui_get_json(self, path: str) -> dict:
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}{path}", timeout=5.0) as r:
+            return json.loads(r.read().decode("utf-8"))
 
-        # 2. 说出唤醒词“你好小果” -> 进入唤醒倾听状态 + 抬头 + 青灯
-        wake_res = self.client.process_text_utterance(
-            "你好小果", require_wake_word=True, synthesize_audio=True
+    def _ui_post_json(self, path: str, payload: dict) -> dict:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.ui_port}{path}",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
         )
-        self.assertIsNotNone(wake_res)
-        self.assertTrue(wake_res["ok"])
-        self.assertEqual(wake_res["ui_state"]["state"], RobotState.LISTENING.value)
-        self.assertGreater(len(base64.b64decode(wake_res["audio_base64"])), 44)
-        self.assertEqual(self.esp_sim.get_simulator_state()["pitch_servo"], 120)
+        with urlopen_smart(req, timeout=5.0) as r:
+            return json.loads(r.read().decode("utf-8"))
 
-        # 3. 在免唤醒追问窗口内直接下达复合语音控制（无需再喊唤醒词）
-        ctrl_res = self.client.process_text_utterance(
-            "把灯调成蓝色呼吸灯并向左看", require_wake_word=True, synthesize_audio=False
+    def test_distant_hazard_muse_gating_nav_and_parking_reminders(self) -> None:
+        # 1. 远距离非标突发路障低延迟预警（路面横倒树木）
+        hz = self._ui_post_json(
+            "/api/v1/hazard/scan",
+            {"simulated_hazard": "fallen_tree", "synthesize_audio": True},
         )
-        self.assertIsNotNone(ctrl_res)
-        sim = self.esp_sim.get_simulator_state()
-        self.assertEqual(sim["yaw_servo"], 135)
-        self.assertEqual(sim["light_mode"], "breathe")
-        self.assertEqual(sim["light_rgb"], [0, 140, 255])
+        self.assertTrue(hz["ok"])
+        self.assertEqual(hz["hazard_result"]["hazard"], "fallen_tree")
+        self.assertEqual(hz["ui_state"]["state"], RobotState.ALERT.value)
+        self.assertEqual(self.esp_sim.get_simulator_state()["light_mode"], "alert_hazard")
+        self.assertEqual(self.esp_sim.get_simulator_state()["last_buzzer"], "hazard")
+        self.assertTrue(hz["snapshot_url"].startswith("/api/v1/snapshots/"))
 
-        # 4. 情感自然语言对话路由至人格大模型 -> 触发落日橙呼吸灯 + 撒娇蹭头宏
-        chat_res = self.client.process_text_utterance(
-            "我今天准备比赛有点累了，安慰我一下吧",
-            require_wake_word=False,
-            synthesize_audio=False,
+        # 2. 联网导航协作（规划去杭州 ETA + 查沿途加油站）
+        nav_res = self._ui_post_json(
+            "/api/v1/interact/text",
+            {"text": "导航去杭州", "synthesize_audio": False},
         )
-        self.assertIsNotNone(chat_res)
-        self.assertEqual(chat_res["ui_state"]["emotion"], "shy")
-        self.assertEqual(self.esp_sim.get_simulator_state()["light_rgb"], [255, 136, 34])
-
-        # 5. ESP32-S3 上报 MPU6050 剧烈摇晃告警 -> 触发防摇晃归中保护与橙红闪烁灯
-        imu_res = self.orch.handle_sensor_message(
-            {"type": "event", "event": "imu_alert", "data": {"roll": 50.0, "shake": True}},
-            synthesize_audio=False,
+        self.assertEqual(nav_res["navigation"]["kind"], "route")
+        self.assertEqual(nav_res["navigation"]["trip"]["destination"], "杭州")
+        fuel_res = self._ui_post_json(
+            "/api/v1/interact/text",
+            {"text": "查一下前面最近的加油站服务区", "synthesize_audio": False},
         )
-        self.assertIsNotNone(imu_res)
-        self.assertEqual(imu_res["ui_state"]["emotion"], "dizzy")
-        self.assertEqual(self.esp_sim.get_simulator_state()["yaw_servo"], 90)
-        self.assertEqual(self.esp_sim.get_simulator_state()["pitch_servo"], 90)
-        self.assertEqual(self.esp_sim.get_simulator_state()["light_mode"], "blink")
+        self.assertEqual(fuel_res["navigation"]["kind"], "fuel_poi")
 
-        # 6. 验证松果 CAM 屏幕表情 Web UI 服务正常响应 HTML 与实时状态代理
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.ui_port}/") as html_resp:
-            html_body = html_resp.read().decode("utf-8")
-            self.assertIn("星果 StarCone", html_body)
+        # 3. 驾驶高负荷门控 + 类 Muse 事务暂缓 + 挥手盲操授权执行（核心发明专利 1）
+        self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "telemetry", "data": {"roll": 24.0, "accel_x": 0.0, "accel_y": 0.45, "accel_z": 1.0}},
+        )
+        muse_defer = self._ui_post_json(
+            "/api/v1/interact/text",
+            {"text": "帮我给老婆发个消息说前方堵车晚到20分钟", "synthesize_audio": False},
+        )
+        self.assertEqual(muse_defer["muse_task"]["status"], "deferred_high_load")
+        self.assertIn("暂缓打扰", muse_defer["ui_state"]["subtitle_ai"])
 
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.ui_port}/api/ui_state") as st_resp:
-            st_data = json.loads(st_resp.read().decode("utf-8"))
-            self.assertTrue(st_data["ok"])
-            self.assertEqual(st_data["ui_state"]["emotion"], "dizzy")
+        # 恢复平稳状态，随后模拟 VL53L0X 挥手物理确认执行
+        self.orch.muse._high_load_until = 0.0
+        self.orch.active_hazard = None
+        self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "telemetry", "data": {"roll": 0.0, "accel_x": 0.0, "accel_y": 0.0, "accel_z": 1.0}},
+        )
+        wave_approve = self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "event", "event": "wave", "data": {"distance_mm": 90}, "synthesize_audio": True},
+        )
+        self.assertEqual(wave_approve["muse_task"]["status"], "executed")
+        self.assertEqual(wave_approve["muse_task"]["approved_by"], "挥手盲操")
+
+        # 再测试一个订餐厅任务（通过语音“确认”执行 -> 订座码自动并入下车提醒）
+        self._ui_post_json(
+            "/api/v1/interact/text",
+            {"text": "帮我在目的地附近订个湘菜馆两人位", "synthesize_audio": False},
+        )
+        book_exec = self._ui_post_json(
+            "/api/v1/interact/text",
+            {"text": "确认", "synthesize_audio": False},
+        )
+        self.assertEqual(book_exec["muse_task"]["tool"], "book_restaurant")
+        self.assertEqual(book_exec["muse_task"]["status"], "executed")
+
+        # 4. 对话隐式抽取下车遗忘物品 + 自由编辑常带清单 + 熄火停稳自动播报（核心发明专利 2）
+        ext = self._ui_post_json(
+            "/api/v1/interact/text",
+            {"text": "我把给客户的合同放后备箱了", "synthesize_audio": False},
+        )
+        self.assertEqual(ext["extracted_reminder"]["kind"], "temp_item")
+        self.assertIn("后备箱", ext["extracted_reminder"]["entry"]["name"])
+
+        self._ui_post_json(
+            "/api/v1/reminders",
+            {"action": "add_todo", "text": "下车先给客户回电话"},
+        )
+        park_res = self._ui_post_json(
+            "/api/v1/parking/engine_off",
+            {"trigger": "acc_drop", "synthesize_audio": True},
+        )
+        speech = park_res["parking_reminder"]["speech"]
+        self.assertIn("后备箱", speech)
+        self.assertIn("手机", speech)
+        self.assertIn("餐厅订座码", speech)
+        self.assertIn("给客户回电话", speech)
+        # 一次性临时物品提醒后自动清空
+        self.assertEqual(len(self._ui_get_json("/api/v1/reminders")["temp_items"]), 0)
+
+        # 5. 验证四页 Web UI 与设置持久化正常
+        updated = self._ui_post_json(
+            "/api/v1/settings",
+            {
+                "active_provider": "dashscope",
+                "providers": {"dashscope": {"api_key": "sk-test-123456789"}},
+                "navigation": {"origin_city": "上海"},
+            },
+        )
+        self.assertEqual(updated["active_provider"], "dashscope")
+        self.assertEqual(updated["navigation"]["origin_city"], "上海")
+
+        for route, marker in (
+            ("/face", "燃油车 AI 行动副驾"),
+            ("/settings", "下车防遗忘物品清单"),
+            ("/director", "远距离非标突发路障"),
+            ("/journal", "路障记录与旅拍手账"),
+        ):
+            with urlopen_smart(f"http://127.0.0.1:{self.ui_port}{route}", timeout=5.0) as r:
+                self.assertIn(marker, r.read().decode("utf-8"))
 
 
 if __name__ == "__main__":

@@ -1,276 +1,714 @@
-"""松果 CAM 屏幕动态表情 UI 与比赛现场备用演示控制台服务（对接 成员5：济宁下小雨）."""
+"""松果 CAM 四页一体 Web UI 服务（全同源反代 /api/*，手机热点扫码零跨域）：
+  1. / 或 /face     -> 松果触摸屏纯净全屏大眼睛（重力惯性眼神 + 远距路障高危警报条 + 驾驶负荷门控胶囊 + Muse 挥手确认条）
+  2. /settings      -> 车主账号、可选模型商热切换、下车防遗忘清单自由编辑、Muse Webhook 与高德导航 Key 配置
+  3. /director      -> 成员5 台下手机无线导演遥控台（远距路障预警 / Muse 安全门控 / 熄火遗忘 / 导航与传感联调）
+  4. /journal       -> 《燃油车 AI 副驾 · 今日出行情绪与旅拍手账》（支持 GX10 一键总结）
+"""
 
 from __future__ import annotations
 
 import json
 import logging
 import threading
+import urllib.error
 import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, Optional
+from typing import Any, Optional
+
+from robot_ai.net_utils import urlopen_smart
 
 logger = logging.getLogger(__name__)
 
-UI_HTML_PAGE = r"""<!DOCTYPE html>
+# ===== 页面 1：/face 松果触摸屏纯净全屏萌脸 =====
+FACE_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>星果 StarCone · 燃油车 AI 行动副驾屏</title>
+<style>
+  :root { --glow: #00C8FF; --bg: #050810; --eye-tx: 0px; --eye-ty: 0px; --tilt: 0deg; }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 44%, #101E34 0%, var(--bg) 74%);
+    color: #EAF6FF; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 12px 16px 14px;
+  }
+  .hud-top {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: rgba(205, 228, 255, 0.78); gap: 6px; flex-wrap: wrap;
+  }
+  .pill {
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.13);
+    text-decoration: none; color: inherit;
+  }
+  .pill.high-load { background: rgba(255,140,0,0.22); border-color: #FF9900; color: #FFD27D; font-weight: 600; }
+  .pill.nav-pill { background: rgba(0,220,160,0.16); border-color: #00E5A8; color: #8BFFDC; }
+
+  .banner {
+    width: min(94vw, 560px); border-radius: 14px; padding: 8px 14px; text-align: center;
+    font-size: 14px; font-weight: 600; display: none; margin: 4px 0;
+  }
+  .banner.hazard {
+    display: block; background: rgba(255, 28, 0, 0.25); border: 2px solid #FF3311;
+    color: #FFE4DF; box-shadow: 0 0 28px rgba(255, 45, 0, 0.55); animation: alertPulse 0.35s infinite alternate;
+  }
+  .banner.muse-wait {
+    display: block; background: rgba(0, 200, 255, 0.16); border: 1px solid #00D8FF; color: #C5F4FF;
+  }
+  .banner.muse-defer {
+    display: block; background: rgba(255, 160, 0, 0.18); border: 1px solid #FFA500; color: #FFE1A6;
+  }
+
+  .face-wrap { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; }
+  .face-stage {
+    position: relative; width: min(86vw, 430px); height: min(50vh, 250px);
+    border-radius: 54px; background: #060A13; border: 3px solid var(--glow);
+    box-shadow: 0 0 46px color-mix(in srgb, var(--glow) 60%, transparent), inset 0 0 34px color-mix(in srgb, var(--glow) 18%, transparent);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    cursor: pointer; transition: border-color 0.3s, box-shadow 0.3s, transform 0.16s ease-out;
+    transform: rotate(var(--tilt));
+  }
+  .face-stage.rainbow { animation: rainbowGlow 2.4s linear infinite; }
+  .face-stage.blink, .face-stage.alert_brake, .face-stage.alert_hazard { animation: alertPulse 0.32s ease-in-out infinite alternate; }
+  .face-stage.motion-nod { animation: animNod 0.55s ease-in-out 2; }
+  .face-stage.motion-shake_head { animation: animShake 0.42s ease-in-out 2; }
+  .face-stage.motion-happy_dance { animation: animDance 0.65s ease-in-out 2; }
+  .face-stage.motion-brake_brace { animation: animBrace 0.3s ease-in-out 3; }
+
+  @keyframes rainbowGlow {
+    0% { border-color: #ff3366; box-shadow: 0 0 48px #ff3366; }
+    33% { border-color: #00ffcc; box-shadow: 0 0 48px #00ffcc; }
+    66% { border-color: #7755ff; box-shadow: 0 0 48px #7755ff; }
+    100% { border-color: #ff3366; box-shadow: 0 0 48px #ff3366; }
+  }
+  @keyframes alertPulse { from { opacity: 1; } to { opacity: 0.45; } }
+  @keyframes animNod { 0%,100%{transform:translateY(0) rotate(var(--tilt));} 50%{transform:translateY(14px) rotate(var(--tilt));} }
+  @keyframes animShake { 0%,100%{transform:translateX(0);} 25%{transform:translateX(-14px);} 75%{transform:translateX(14px);} }
+  @keyframes animDance { 0%,100%{transform:rotate(-5deg);} 50%{transform:rotate(5deg);} }
+  @keyframes animBrace { 0%,100%{transform:scale(1);} 50%{transform:scale(0.92) translateY(8px);} }
+
+  .eyes-row {
+    display: flex; gap: 72px; align-items: center; justify-content: center;
+    transform: translate(var(--eye-tx), var(--eye-ty));
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .eye {
+    position: relative; width: 66px; height: 80px; background: var(--glow); border-radius: 33px;
+    box-shadow: 0 0 24px var(--glow); transition: all 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+    animation: idleBlink 4.8s infinite; overflow: hidden;
+  }
+  .eye::after { content: ""; position: absolute; top: 12px; right: 12px; width: 15px; height: 15px; border-radius: 50%; background: rgba(255,255,255,0.85); }
+  @keyframes idleBlink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.08); } }
+
+  .emo-happy .eye { height: 36px; border-radius: 36px 36px 12px 12px; }
+  .emo-shy .eye { height: 28px; border-radius: 30px 30px 10px 10px; background: #FF77BB; box-shadow: 0 0 24px #FF77BB; }
+  .emo-curious .eye:first-child { height: 88px; width: 72px; }
+  .emo-curious .eye:last-child { height: 62px; width: 58px; }
+  .emo-thinking .eye { height: 24px; width: 62px; }
+  .emo-sleepy .eye { height: 10px; border-radius: 8px; opacity: 0.5; animation: none; }
+  .emo-dizzy .eye { border-radius: 16px; transform: rotate(28deg) scale(0.86); background: #FF6622; }
+  .emo-alert .eye { height: 50px; border-radius: 14px; background: #FF2818; box-shadow: 0 0 32px #FF2818; transform: skewX(-8deg); }
+  .emo-surprised .eye { height: 90px; width: 74px; border-radius: 37px; }
+  .emo-proud .eye { height: 44px; border-radius: 38px 38px 14px 14px; }
+
+  .blush-row { display: flex; gap: 175px; position: absolute; top: 61%; opacity: 0; transition: opacity 0.3s; }
+  .emo-shy .blush-row, .emo-happy .blush-row { opacity: 0.85; }
+  .blush { width: 32px; height: 14px; border-radius: 50%; background: #FF5E9E; filter: blur(5px); }
+
+  .mouth { margin-top: 24px; width: 38px; height: 14px; border-bottom: 4px solid var(--glow); border-radius: 0 0 24px 24px; transition: all 0.2s; }
+  .state-SPEAKING .mouth, .state-ALERT .mouth {
+    height: 24px; width: 46px; background: color-mix(in srgb, var(--glow) 24%, transparent);
+    border: 3px solid var(--glow); border-radius: 14px 14px 24px 24px; animation: talkMouth 0.24s infinite alternate;
+  }
+  @keyframes talkMouth { from { transform: scaleY(0.5); } to { transform: scaleY(1.16); } }
+
+  .subtitle-bar { width: 100%; max-width: 680px; text-align: center; min-height: 50px; display: flex; flex-direction: column; gap: 3px; }
+  .sub-ai { font-size: clamp(14px, 2.6vw, 20px); font-weight: 600; color: #FFFFFF; line-height: 1.38; }
+  .sub-meta { font-size: 12px; color: rgba(168, 200, 232, 0.72); }
+</style>
+</head>
+<body>
+  <div class="hud-top">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <span class="pill" id="statePill">IDLE</span>
+      <span class="pill" id="loadPill">驾驶平稳</span>
+      <span class="pill nav-pill" id="navPill" style="display:none;"></span>
+    </div>
+    <div style="display:flex;gap:6px;">
+      <a class="pill" href="/settings">设置/清单</a>
+      <a class="pill" href="/journal">手账</a>
+      <a class="pill" href="/director">遥控</a>
+    </div>
+  </div>
+
+  <div class="banner" id="alertBanner"></div>
+
+  <div class="face-wrap">
+    <div class="face-stage emo-neutral state-IDLE" id="faceStage" onclick="tapWake()">
+      <div class="eyes-row"><div class="eye"></div><div class="eye"></div></div>
+      <div class="blush-row"><div class="blush"></div><div class="blush"></div></div>
+      <div class="mouth"></div>
+    </div>
+  </div>
+
+  <div class="subtitle-bar">
+    <div class="sub-ai" id="subAi">你好，我是星果！替你盯前路、办杂事、熄火记物品。</div>
+    <div class="sub-meta" id="subMeta">轻触屏面可唤醒 · 松果内置模型优先</div>
+  </div>
+
+<script>
+function applyState(data) {
+  const ui = data.ui_state || data;
+  if (!ui) return;
+  const root = document.documentElement.style;
+  root.setProperty("--glow", ui.light_hex || "#00C8FF");
+
+  const fm = ui.face_motion || {motion: "idle", eye_x: 0, eye_y: 0, tilt_deg: 0};
+  const imu = ui.imu_physics || {eye_x: 0, eye_y: 0, tilt_deg: 0};
+  const ex = Math.max(-1, Math.min(1, (fm.eye_x || 0) + (imu.eye_x || 0)));
+  const ey = Math.max(-1, Math.min(1, (fm.eye_y || 0) + (imu.eye_y || 0)));
+  root.setProperty("--eye-tx", `${(ex * 30).toFixed(1)}px`);
+  root.setProperty("--eye-ty", `${(ey * 20).toFixed(1)}px`);
+  root.setProperty("--tilt", `${((fm.tilt_deg || 0) + (imu.tilt_deg || 0)).toFixed(1)}deg`);
+
+  const stage = document.getElementById("faceStage");
+  const cls = ["face-stage", `emo-${ui.emotion || "neutral"}`, `state-${ui.state || "IDLE"}`];
+  if (["rainbow", "blink", "alert_brake", "alert_hazard"].includes(ui.light_mode)) cls.push(ui.light_mode);
+  if (fm.motion && fm.motion !== "idle") cls.push(`motion-${fm.motion}`);
+  stage.className = cls.join(" ");
+
+  document.getElementById("statePill").textContent = `${ui.state} · ${ui.active_provider_label || ui.active_provider}`;
+  const loadEl = document.getElementById("loadPill");
+  if (ui.driving_load === "high") {
+    loadEl.textContent = `高负荷: ${ui.driving_load_reason || "暂缓打扰"}`;
+    loadEl.className = "pill high-load";
+  } else {
+    loadEl.textContent = "驾驶平稳";
+    loadEl.className = "pill";
+  }
+
+  const navEl = document.getElementById("navPill");
+  if (ui.active_nav) {
+    navEl.style.display = "inline-block";
+    navEl.textContent = `导航: ${ui.active_nav.destination} · 预计 ${ui.active_nav.eta_str} 达`;
+  } else {
+    navEl.style.display = "none";
+  }
+
+  const banner = document.getElementById("alertBanner");
+  if (ui.active_hazard) {
+    banner.className = "banner hazard";
+    banner.textContent = `⚠️ 远处突发路障预警：${ui.active_hazard.label_zh} (${ui.active_hazard.latency_ms}ms) · 请提前减速避让！`;
+  } else if (ui.pending_muse) {
+    if (ui.pending_muse.status === "deferred_high_load") {
+      banner.className = "banner muse-defer";
+      banner.textContent = `🛡️ 驾驶高负荷已暂缓打扰：${ui.pending_muse.title}（车稳后自动确认）`;
+    } else {
+      banner.className = "banner muse-wait";
+      banner.textContent = `✋ Muse 待授权：${ui.pending_muse.title} —— 挥手或轻拍机身确认执行`;
+    }
+  } else {
+    banner.className = "banner";
+  }
+
+  if (ui.subtitle_ai) document.getElementById("subAi").textContent = ui.subtitle_ai;
+  document.getElementById("subMeta").textContent = ui.subtitle_user
+    ? `${ui.subtitle_user}  |  引擎: ${ui.source_engine || "-"}`
+    : `引擎: ${ui.source_engine || "就绪"} · 轻触屏面物理唤醒`;
+}
+
+async function tapWake() {
+  const res = await fetch("/api/v1/interact/wake", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({trigger: "screen_touch", synthesize_audio: true})
+  });
+  applyState(await res.json());
+}
+async function poll() {
+  try { applyState(await (await fetch("/api/v1/state")).json()); } catch (e) {}
+}
+setInterval(poll, 350);
+poll();
+</script>
+</body>
+</html>
+"""
+
+# ===== 页面 2：/settings 账号、多模型商、下车遗忘清单编辑、Muse Webhook 与高德导航 Key =====
+SETTINGS_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>星果 StarCone - 松果 CAM 具身交互屏幕</title>
+<title>车主设置 · 模型商 / 下车清单 / Muse 与导航</title>
 <style>
-  :root {
-    --glow: #00B4FF;
-    --bg: #0B101B;
-    --panel: rgba(18, 26, 44, 0.88);
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
-  body {
-    background: radial-gradient(circle at 50% 42%, #152238 0%, var(--bg) 72%);
-    color: #EAF4FF;
-    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: space-between;
-    padding: 18px;
-    overflow-x: hidden;
-  }
-  .top-bar {
-    width: 100%; max-width: 860px;
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 13px; color: #94ACC8;
-  }
-  .badge {
-    padding: 4px 12px; border-radius: 999px;
-    background: rgba(255,255,255,0.07);
-    border: 1px solid rgba(255,255,255,0.14);
-  }
-  .face-stage {
-    position: relative;
-    width: 340px; height: 240px;
-    border-radius: 48px;
-    background: #090E18;
-    border: 3px solid var(--glow);
-    box-shadow: 0 0 42px var(--glow), inset 0 0 28px rgba(0, 180, 255, 0.18);
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    cursor: pointer;
-    transition: border-color 0.35s, box-shadow 0.35s, transform 0.25s;
-  }
-  .face-stage:active { transform: scale(0.97); }
-  .face-stage.rainbow {
-    animation: rainbowGlow 2.4s linear infinite;
-  }
-  .face-stage.blink {
-    animation: blinkGlow 0.55s ease-in-out infinite alternate;
-  }
-  @keyframes rainbowGlow {
-    0% { border-color: #ff3366; box-shadow: 0 0 44px #ff3366; }
-    33% { border-color: #00ffcc; box-shadow: 0 0 44px #00ffcc; }
-    66% { border-color: #7744ff; box-shadow: 0 0 44px #7744ff; }
-    100% { border-color: #ff3366; box-shadow: 0 0 44px #ff3366; }
-  }
-  @keyframes blinkGlow {
-    from { opacity: 1; } to { opacity: 0.45; }
-  }
-  .eyes-row {
-    display: flex; gap: 68px; align-items: center; justify-content: center;
-  }
-  .eye {
-    width: 58px; height: 68px;
-    background: var(--glow);
-    border-radius: 28px;
-    box-shadow: 0 0 20px var(--glow);
-    transition: all 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
-    animation: idleBlink 4.6s infinite;
-  }
-  @keyframes idleBlink {
-    0%, 93%, 100% { transform: scaleY(1); }
-    96% { transform: scaleY(0.1); }
-  }
-  /* 表情形变 */
-  .emo-happy .eye { height: 34px; border-radius: 34px 34px 10px 10px; transform: translateY(-4px); }
-  .emo-shy .eye { height: 28px; border-radius: 30px 30px 8px 8px; background: #FF77BB; box-shadow: 0 0 22px #FF77BB; }
-  .emo-curious .eye:first-child { height: 76px; width: 64px; }
-  .emo-curious .eye:last-child { height: 54px; width: 52px; }
-  .emo-thinking .eye { height: 22px; width: 56px; transform: translateX(8px); }
-  .emo-sleepy .eye { height: 10px; border-radius: 8px; opacity: 0.55; animation: none; }
-  .emo-dizzy .eye { border-radius: 12px; transform: rotate(25deg) scale(0.88); background: #FF5522; }
-  .emo-proud .eye { height: 42px; border-radius: 40px 40px 12px 12px; }
-
-  .blush-row {
-    display: flex; gap: 155px; position: absolute; top: 142px; opacity: 0; transition: opacity 0.3s;
-  }
-  .emo-shy .blush-row, .emo-happy .blush-row { opacity: 0.8; }
-  .blush { width: 30px; height: 14px; border-radius: 50%; background: #FF5E9E; filter: blur(4px); }
-
-  .mouth {
-    margin-top: 26px;
-    width: 36px; height: 14px;
-    border-bottom: 4px solid var(--glow);
-    border-radius: 0 0 22px 22px;
-    transition: all 0.22s;
-  }
-  .state-SPEAKING .mouth {
-    height: 24px; width: 44px; background: rgba(0,220,255,0.22);
-    border: 3px solid var(--glow); border-radius: 14px 14px 24px 24px;
-    animation: talkMouth 0.26s infinite alternate;
-  }
-  @keyframes talkMouth {
-    from { transform: scaleY(0.55); } to { transform: scaleY(1.15); }
-  }
-
-  .subtitles {
-    text-align: center; max-width: 720px; margin: 12px 0; min-height: 68px;
-  }
-  .sub-user { font-size: 14px; color: #8BB4DC; margin-bottom: 6px; }
-  .sub-ai { font-size: 20px; font-weight: 600; color: #FFFFFF; line-height: 1.45; }
-
-  .telemetry-strip {
-    display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
-    font-size: 13px; color: #A6C2DF; margin-bottom: 10px;
-  }
-  .console-box {
-    width: 100%; max-width: 860px;
-    background: var(--panel);
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 18px;
-    padding: 14px;
-  }
-  .input-row { display: flex; gap: 8px; margin-bottom: 10px; }
-  input[type="text"] {
-    flex: 1; padding: 10px 14px; border-radius: 10px;
-    border: 1px solid rgba(255,255,255,0.2);
-    background: rgba(8,13,24,0.85); color: #fff; font-size: 14px;
-    user-select: text;
-  }
-  button {
-    padding: 8px 13px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16);
-    background: #1B2B48; color: #EAF4FF; cursor: pointer; font-size: 13px;
-    transition: background 0.2s;
-  }
-  button:hover { background: #27406B; }
-  button.primary { background: #0077CC; border-color: #33AAFF; font-weight: 600; }
-  .btn-groups { display: flex; flex-wrap: wrap; gap: 7px; }
-  .group-label { font-size: 12px; color: #7B98B8; width: 100%; margin-top: 4px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0B1220; color: #EAF4FF; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; padding: 16px; max-width: 860px; margin: 0 auto; line-height: 1.5; }
+  .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; }
+  .nav a { color: #7CC7FF; text-decoration: none; padding: 6px 12px; background: #14223A; border-radius: 10px; font-size: 13px; }
+  .card { background: #121D33; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 15px; margin-bottom: 14px; }
+  h2 { font-size: 15px; margin-bottom: 10px; color: #8DD2FF; }
+  label { display: block; font-size: 12px; color: #9BB4D0; margin: 6px 0 3px; }
+  input, select { width: 100%; padding: 8px 11px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.18); background: #0A101D; color: #fff; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .provider-item { border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 11px; margin-bottom: 10px; background: rgba(8,14,26,0.6); }
+  .provider-item.active { border-color: #00D4FF; box-shadow: 0 0 16px rgba(0,212,255,0.2); }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #1B3354; color: #7EE3FF; }
+  .tag.ok { background: #103D2E; color: #5BFFB0; }
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button { padding: 7px 13px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.18); background: #1B2E4E; color: #fff; cursor: pointer; font-size: 13px; }
+  button.primary { background: #0080D8; border-color: #35B2FF; font-weight: 600; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: #162644; border: 1px solid rgba(255,255,255,0.14); font-size: 13px; }
+  .chip.temp { background: #3A2C12; border-color: #FFB830; color: #FFE19C; }
+  .toast { padding: 10px 14px; border-radius: 10px; background: #133A2E; color: #7CFFBF; margin-bottom: 12px; display: none; font-size: 13px; }
 </style>
 </head>
 <body>
-  <div class="top-bar">
-    <span class="badge" id="stateBadge">状态: IDLE</span>
-    <span>点击机器人的脸可直接物理唤醒 · 松果 CAM × 华硕 GX10 × ESP32-S3</span>
-    <span class="badge" id="engineBadge">引擎: init</span>
-  </div>
-
-  <div class="face-stage emo-neutral state-IDLE" id="faceStage" onclick="triggerWake()" title="点击唤醒星果">
-    <div class="eyes-row">
-      <div class="eye"></div>
-      <div class="eye"></div>
+  <div class="nav">
+    <h1 style="font-size:19px;">车主设置 · 模型商 / 下车清单 / Muse & 导航</h1>
+    <div style="display:flex;gap:8px;">
+      <a href="/face">纯享副驾屏</a>
+      <a href="/director">导演遥控台</a>
+      <a href="/journal">出行手账</a>
     </div>
-    <div class="blush-row"><div class="blush"></div><div class="blush"></div></div>
-    <div class="mouth"></div>
   </div>
+  <div class="toast" id="toast"></div>
 
-  <div class="subtitles">
-    <div class="sub-user" id="subUser">等待语音唤醒：“你好小果”</div>
-    <div class="sub-ai" id="subAi">你好，我是星果！点击我的脸或在下方输入指令即可体验交互。</div>
-  </div>
-
-  <div class="telemetry-strip">
-    <span class="badge" id="gimbalInfo">MG90S 云台: Yaw 90° | Pitch 90°</span>
-    <span class="badge" id="lightInfo">WS2812 灯光: breathe (#00B4FF)</span>
-    <span class="badge" id="espLineInfo">最近硬件帧: 就绪</span>
-  </div>
-
-  <div class="console-box">
-    <div class="input-row">
-      <input type="text" id="cmdInput" placeholder="输入模拟语音指令，例如：把灯调成紫色并向右看 / 我今天有点累安慰我一下" onkeydown="if(event.key==='Enter')sendText()" />
-      <button class="primary" onclick="sendText()">发送语音指令</button>
+  <div class="card">
+    <h2>1. 下车防遗忘物品清单 & 待办事项（默认常带自由编辑 + 对话自动记临时物品）</h2>
+    <div class="grid">
+      <div>
+        <label>熄火语音提醒风格</label>
+        <select id="remindStyle" onchange="saveReminders()">
+          <option value="warm">温柔贴心（默认）</option>
+          <option value="concise">极简干练</option>
+          <option value="strict">强安全核对（含拉手刹锁车门）</option>
+        </select>
+      </div>
+      <div>
+        <label>新增固定常带物品</label>
+        <div style="display:flex;gap:6px;"><input id="newPermInput" placeholder="如：门禁卡 / 折叠伞" /><button class="primary" onclick="addPerm()">添加</button></div>
+      </div>
+      <div>
+        <label>手动记一条待办事项</label>
+        <div style="display:flex;gap:6px;"><input id="newTodoInput" placeholder="如：下车去快递驿站拿包裹" /><button onclick="addTodo()">加待办</button></div>
+      </div>
     </div>
-    <div class="btn-groups">
-      <div class="group-label">快捷测试指令 & 传感器事件模拟（联调成员3） & 比赛现场备用剧本（联调成员5）：</div>
-      <button onclick="quickSay('把灯调成薄荷绿并向左看')">薄荷绿+左看(L0快反)</button>
-      <button onclick="quickSay('开启彩虹灯然后点点头')">彩虹灯+点头</button>
-      <button onclick="quickSay('云台向右转35度，抬头20度')">精确角度控制</button>
-      <button onclick="quickSay('我今天比赛有点紧张，安慰我一下')">情感对话(LLM)</button>
-      <button onclick="sendSensor('touch', {pressed:true})">模拟: 摸头(Touch)</button>
-      <button onclick="sendSensor('proximity', {distance_mm:260})">模拟: 靠近(VL53L0X)</button>
-      <button onclick="sendSensor('imu_alert', {roll:45, shake:true})">模拟: 摇晃(MPU6050)</button>
-      <button onclick="triggerDemo('intro')">剧本: 评委自我介绍</button>
-      <button onclick="triggerDemo('patrol')">剧本: 环视巡检</button>
-      <button onclick="triggerDemo('dance')">剧本: 开心律动舞</button>
-      <button onclick="quickSay('退下')">休眠退下</button>
+    <label style="margin-top:10px;">固定下车必带清单（点击可勾选启用或删除）：</label>
+    <div class="chip-row" id="permList"></div>
+    <label>本次行程临时物品（支持随口说“把合同放后备箱了”自动捕捉，熄火提醒后自动清空）：</label>
+    <div class="chip-row" id="tempList"></div>
+    <label>驻车待办事项：</label>
+    <div class="chip-row" id="todoList"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. 类 Muse 个人助理（真发消息 Webhook）& 联网导航（高德 Web API）</h2>
+    <div class="grid">
+      <div>
+        <label>发消息 Webhook URL（填飞书 / 企微 / 钉钉 / Bark 链接即可现场真推手机！）</label>
+        <input id="webhookUrl" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/... 或 https://api.day.app/你的Key" />
+      </div>
+      <div>
+        <label>高德地图 Web API Key（留空则使用内置高速路网估算兜底）</label>
+        <input id="amapKey" type="password" placeholder="填入高德 Web 服务 Key" />
+      </div>
+      <div>
+        <label>出发城市（导航默认城市）</label>
+        <input id="originCity" placeholder="杭州" />
+      </div>
     </div>
+    <div class="btn-row"><button class="primary" onclick="saveIntegrations()">保存导航与 Muse 通道</button></div>
+  </div>
+
+  <div class="card">
+    <h2>3. 车主账号与优先大模型（默认松果内置 MiniCPM 优先，热切换不重启）</h2>
+    <div class="grid">
+      <div><label>车主账号</label><input id="username" /></div>
+      <div><label>绑定车型</label><input id="carModel" /></div>
+      <div><label>当前优先引擎</label><select id="activeProvider"></select></div>
+    </div>
+    <div class="btn-row"><button class="primary" onclick="saveAccount()">保存账号与优先模型</button></div>
+  </div>
+
+  <div class="card">
+    <h2>4. 可选模型商 API 接入（松果内置 / 华硕 GX10 私有大脑 / 通义 / DeepSeek / 豆包 / 智谱）</h2>
+    <div id="providersList">加载中...</div>
   </div>
 
 <script>
-const GX10_API = "__GX10_URL__";
+let settingsData = null;
 
-function applyUI(data) {
-  const ui = data.ui_state || data;
-  if (!ui) return;
-  const stage = document.getElementById("faceStage");
-  const glow = ui.light_hex || "#00B4FF";
-  document.documentElement.style.setProperty("--glow", glow);
+function showToast(msg, isErr=false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.background = isErr ? "#48191D" : "#133A2E";
+  el.style.color = isErr ? "#FF9494" : "#7CFFBF";
+  el.style.display = "block";
+  setTimeout(() => { el.style.display = "none"; }, 3200);
+}
 
-  stage.className = `face-stage emo-${ui.emotion || 'neutral'} state-${ui.state || 'IDLE'}`;
-  if (ui.light_mode === "rainbow") stage.classList.add("rainbow");
-  if (ui.light_mode === "blink") stage.classList.add("blink");
+function renderReminders(r) {
+  document.getElementById("remindStyle").value = r.remind_style || "warm";
+  document.getElementById("permList").innerHTML = (r.permanent_items || []).map((it, idx) => `
+    <span class="chip">
+      <input type="checkbox" style="width:auto;" ${it.enabled ? "checked" : ""} onchange="togglePerm(${idx}, this.checked)" />
+      <span>${it.name}</span>
+      <a href="javascript:void(0)" style="color:#FF8C8C;text-decoration:none;" onclick="delRem('${it.id}')">×</a>
+    </span>
+  `).join("");
+  document.getElementById("tempList").innerHTML = (r.temp_items || []).length
+    ? r.temp_items.map(it => `<span class="chip temp">📦 ${it.name} <a href="javascript:void(0)" style="color:#FF9E9E;text-decoration:none;" onclick="delRem('${it.id}')">×</a></span>`).join("")
+    : `<span style="font-size:12px;color:#7C97B5;">暂无临时物品（试着说“我把伴手礼放后备箱了”）</span>`;
+  document.getElementById("todoList").innerHTML = (r.todos || []).length
+    ? r.todos.map(td => `<span class="chip"><input type="checkbox" style="width:auto;" ${td.done?"checked":""} onchange="toggleTodo('${td.id}')" /> <span style="${td.done?'text-decoration:line-through;opacity:0.5;':''}">${td.text}</span> <a href="javascript:void(0)" style="color:#FF8C8C;text-decoration:none;" onclick="delRem('${td.id}')">×</a></span>`).join("")
+    : `<span style="font-size:12px;color:#7C97B5;">暂无待办事项</span>`;
+}
 
-  document.getElementById("stateBadge").textContent = `状态: ${ui.state} (${ui.emotion})`;
-  document.getElementById("engineBadge").textContent = `引擎: ${ui.source_engine || '-'}`;
-  if (ui.subtitle_user) document.getElementById("subUser").textContent = `用户: ${ui.subtitle_user}`;
-  if (ui.subtitle_ai) document.getElementById("subAi").textContent = ui.subtitle_ai;
+async function loadAll() {
+  settingsData = await (await fetch("/api/v1/settings")).json();
+  document.getElementById("username").value = settingsData.account.username || "";
+  document.getElementById("carModel").value = settingsData.account.car_model || "";
+  document.getElementById("webhookUrl").value = settingsData.muse_agent?.webhook_url || "";
+  document.getElementById("originCity").value = settingsData.navigation?.origin_city || "杭州";
+  if (settingsData.reminders) renderReminders(settingsData.reminders);
 
-  const g = ui.gimbal || {yaw: 90, pitch: 90};
-  document.getElementById("gimbalInfo").textContent = `MG90S 云台: Yaw ${g.yaw}° | Pitch ${g.pitch}°`;
-  document.getElementById("lightInfo").textContent = `WS2812 灯光: ${ui.light_mode} (${glow})`;
+  const sel = document.getElementById("activeProvider");
+  sel.innerHTML = "";
+  for (const p of settingsData.providers) {
+    const o = document.createElement("option");
+    o.value = p.id; o.textContent = p.label;
+    if (p.id === settingsData.active_provider) o.selected = true;
+    sel.appendChild(o);
+  }
+  const off = document.createElement("option");
+  off.value = "offline"; off.textContent = "纯离线车载兜底模式（隧道/断网测试）";
+  if (settingsData.active_provider === "offline") off.selected = true;
+  sel.appendChild(off);
 
-  if (data.esp32_json_line) {
-    document.getElementById("espLineInfo").textContent = `ESP32 帧: ${data.esp32_json_line.slice(0, 68)}...`;
+  const list = document.getElementById("providersList");
+  list.innerHTML = "";
+  for (const p of settingsData.providers) {
+    const div = document.createElement("div");
+    div.className = "provider-item" + (p.active ? " active" : "");
+    div.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong>${p.label}</strong>
+        <div style="display:flex;gap:6px;">
+          ${p.active ? '<span class="tag ok">使用中</span>' : ''}
+          ${p.supports_vision ? '<span class="tag">支持 VLM 路障/前视</span>' : '<span class="tag">纯文本</span>'}
+          <span class="tag ${p.configured ? 'ok' : ''}">${p.configured ? '已就绪' : '待填 Key'}</span>
+        </div>
+      </div>
+      <div class="grid" style="margin-top:6px;">
+        <div><label>Base URL</label><input id="url_${p.id}" value="${p.base_url || ''}" /></div>
+        <div><label>对话模型</label><input id="model_${p.id}" value="${p.model || ''}" /></div>
+        <div><label>视觉模型 (VLM)</label><input id="vmodel_${p.id}" value="${p.vision_model || ''}" /></div>
+        <div><label>API Key (${p.api_key_masked || '未设置'})</label><input type="password" id="key_${p.id}" placeholder="留空不修改" /></div>
+      </div>
+      <div class="btn-row">
+        <button class="primary" onclick="saveProvider('${p.id}', true)">保存并设为优先</button>
+        <button onclick="saveProvider('${p.id}', false)">仅保存</button>
+        <button onclick="testProvider('${p.id}')">测试连通性</button>
+      </div>`;
+    list.appendChild(div);
   }
 }
 
-async function postJSON(path, payload) {
-  const res = await fetch(GX10_API + path, {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(payload)
+async function saveReminders() {
+  const res = await fetch("/api/v1/reminders", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      action: "update_permanent",
+      permanent_items: settingsData.reminders.permanent_items,
+      remind_style: document.getElementById("remindStyle").value
+    })
   });
-  const data = await res.json();
-  applyUI(data);
+  settingsData.reminders = await res.json();
+  renderReminders(settingsData.reminders);
+  showToast("下车防遗忘清单已更新！");
 }
+function togglePerm(idx, checked) { settingsData.reminders.permanent_items[idx].enabled = checked; saveReminders(); }
+function addPerm() {
+  const inp = document.getElementById("newPermInput");
+  if (!inp.value.trim()) return;
+  settingsData.reminders.permanent_items.push({name: inp.value.trim(), enabled: true});
+  inp.value = ""; saveReminders();
+}
+async function addTodo() {
+  const inp = document.getElementById("newTodoInput");
+  if (!inp.value.trim()) return;
+  const res = await fetch("/api/v1/reminders", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action: "add_todo", text: inp.value.trim()})
+  });
+  inp.value = ""; settingsData.reminders = await res.json(); renderReminders(settingsData.reminders);
+  showToast("已添加待办！");
+}
+async function toggleTodo(id) {
+  settingsData.reminders = await (await fetch("/api/v1/reminders", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "toggle_todo", id})
+  })).json();
+  renderReminders(settingsData.reminders);
+}
+async function delRem(id) {
+  settingsData.reminders = await (await fetch("/api/v1/reminders", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "delete", id})
+  })).json();
+  renderReminders(settingsData.reminders);
+}
+async function saveIntegrations() {
+  await fetch("/api/v1/settings", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      muse_agent: {webhook_url: document.getElementById("webhookUrl").value.trim()},
+      navigation: {amap_key: document.getElementById("amapKey").value.trim(), origin_city: document.getElementById("originCity").value.trim()}
+    })
+  });
+  showToast("导航与 Muse 真发消息通道已保存！");
+}
+async function saveAccount() {
+  await fetch("/api/v1/settings", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      account: {logged_in: true, username: document.getElementById("username").value.trim(), car_model: document.getElementById("carModel").value.trim()},
+      active_provider: document.getElementById("activeProvider").value
+    })
+  });
+  showToast("账号与优先大脑已切换！"); loadAll();
+}
+async function saveProvider(pid, setActive) {
+  const payload = {
+    providers: {[pid]: {
+      base_url: document.getElementById(`url_${pid}`).value.trim(),
+      model: document.getElementById(`model_${pid}`).value.trim(),
+      vision_model: document.getElementById(`vmodel_${pid}`).value.trim(),
+      api_key: document.getElementById(`key_${pid}`).value.trim()
+    }}
+  };
+  if (setActive) payload.active_provider = pid;
+  await fetch("/api/v1/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
+  showToast(setActive ? `已切换至 [${pid}]！` : `已保存 [${pid}]！`); loadAll();
+}
+async function testProvider(pid) {
+  showToast(`正在测试 [${pid}]...`);
+  const data = await (await fetch("/api/v1/settings/test", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({provider_id: pid})
+  })).json();
+  showToast(data.ok ? `连通成功 (${data.model})：${data.sample}` : `失败：${data.error}`, !data.ok);
+}
+loadAll();
+</script>
+</body>
+</html>
+"""
 
-function triggerWake() { postJSON("/api/v1/interact/wake", {trigger: "screen_touch", synthesize_audio: false}); }
-function quickSay(text) {
-  document.getElementById("cmdInput").value = text;
-  sendText();
+# ===== 页面 3：/director 成员5 台下手机无线导演遥控台 =====
+DIRECTOR_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>导演遥控台 · 远距路障 / Muse 门控 / 熄火防遗忘</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0B1220; color: #EAF4FF; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; padding: 15px; max-width: 880px; margin: 0 auto; }
+  .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+  .nav a { color: #7CC7FF; text-decoration: none; padding: 6px 12px; background: #14223A; border-radius: 10px; font-size: 13px; }
+  .card { background: #121D33; border: 1px solid rgba(255,255,255,0.1); border-radius: 15px; padding: 13px; margin-bottom: 11px; }
+  h2 { font-size: 14px; color: #8DD2FF; margin-bottom: 9px; }
+  .row { display: flex; gap: 8px; margin-bottom: 9px; }
+  input[type="text"] { flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #080E1A; color: #fff; font-size: 14px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 7px; }
+  button { padding: 8px 12px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.16); background: #1B2E4E; color: #EAF4FF; cursor: pointer; font-size: 13px; }
+  button.primary { background: #007FD8; border-color: #3BB3FF; font-weight: 600; }
+  button.danger { background: #7D1B1B; border-color: #FF4D38; font-weight: 600; }
+  button.ok { background: #135A3B; border-color: #2BE595; font-weight: 600; }
+  .log { font-family: ui-monospace, monospace; font-size: 12px; background: #070C16; padding: 10px; border-radius: 10px; color: #9ED6FF; white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
+  .slider-row { display: flex; align-items: center; gap: 10px; font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="nav">
+    <h1 style="font-size:18px;">星果 · 路演导演遥控与全能力演示台</h1>
+    <div style="display:flex;gap:8px;">
+      <a href="/face">纯享副驾屏</a>
+      <a href="/settings">设置/清单</a>
+      <a href="/journal">出行手账</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>1. 自由语音指令输入 & 联网导航协作</h2>
+    <div class="row">
+      <input type="text" id="cmdInput" placeholder="输入任意指令，如：导航去杭州 / 我把给客户的合同放后备箱了 / 帮我给老婆发消息说堵车晚到" onkeydown="if(event.key==='Enter')sendText()" />
+      <button class="primary" onclick="sendText()">发送</button>
+    </div>
+    <div class="btns">
+      <button onclick="quick('导航去杭州')">导航去杭州 (ETA)</button>
+      <button onclick="quick('查一下前面最近的加油站服务区')">长途查服务区/加油</button>
+      <button onclick="quick('我把给客户的样品放后备箱了')">隐式记下车物品</button>
+      <button onclick="quick('帮我记个待办：到公司先给客户回电话')">语音记待办</button>
+      <button class="ok" onclick="post('/api/v1/parking/engine_off', {trigger:'director', synthesize_audio:true})">🚗 模拟燃油车熄火下车提醒</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. 远距离非标突发路障低延迟预警（未录入导航的野外/山区长尾风险）</h2>
+    <div class="btns">
+      <button class="primary" onclick="post('/api/v1/hazard/scan', {synthesize_audio:true})">📷 后置镜头实时扫描远处路障 (VLM)</button>
+      <button class="danger" onclick="post('/api/v1/hazard/scan', {simulated_hazard:'landslide', synthesize_audio:true})">⚠️ 模拟预警：前方山体滑坡</button>
+      <button class="danger" onclick="post('/api/v1/hazard/scan', {simulated_hazard:'fallen_tree', synthesize_audio:true})">🌳 模拟预警：横倒路面树木</button>
+      <button class="danger" onclick="post('/api/v1/hazard/scan', {simulated_hazard:'rockfall', synthesize_audio:true})">🪨 模拟预警：塌方落石</button>
+      <button onclick="post('/api/v1/hazard/scan', {simulated_hazard:'flooded_road', synthesize_audio:true})">🌊 模拟预警：深积水断路</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. 类 Muse 安全门控个人助理（专利 1：高负荷挂起 -> 平稳播报 -> 挥手盲操授权）</h2>
+    <div class="btns">
+      <button class="primary" onclick="quick('帮我给老婆发个消息说前方堵车晚到20分钟')">💬 Muse: 代发消息 (支持真推手机)</button>
+      <button class="primary" onclick="quick('帮我在目的地附近订个湘菜馆两人位')">🍽️ Muse: 联动ETA订餐厅</button>
+      <button class="primary" onclick="quick('帮我点一杯冰美式外卖送到公司')">☕ Muse: 预约外卖到站送达</button>
+      <button class="ok" onclick="sensor('wave', {distance_mm:95})">✋ 模拟挥手盲操确认 (VL53L0X)</button>
+      <button onclick="post('/api/v1/muse/cancel', {synthesize_audio:true})">✖ 取消待办事务</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4. ESP32-S3 驾驶动态传感器 & 重力大眼睛 / 负荷门控联调</h2>
+    <div class="btns">
+      <button onclick="sensor('proximity', {distance_mm:260})">上车迎宾 (VL53L0X)</button>
+      <button onclick="sensor('touch', {pressed:true})">摸头解压 / 轻拍授权 (Touch)</button>
+      <button class="danger" onclick="sensor('hard_brake', {accel_x:-0.88, roll:2})">急刹车警示 (MPU6050)</button>
+      <button onclick="sensor('rough_bump', {roll:40, shake:true})">减速带颠簸</button>
+      <button onclick="demo('intro')">剧本: 评委开场</button>
+      <button onclick="demo('comfort')">剧本: 堵车落日橙安慰</button>
+    </div>
+    <div class="slider-row">
+      <span>过弯倾角模拟 (≥16° 进入高负荷门控): <strong id="rollVal">0°</strong></span>
+      <input type="range" min="-35" max="35" value="0" style="flex:1;" oninput="sendRoll(this.value)" />
+      <button onclick="sendRoll(0)">恢复平稳 (0°)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>5. 最新网关回执与 ESP32 V2 控制帧</h2>
+    <div class="log" id="logBox">就绪...</div>
+  </div>
+
+<script>
+async function post(path, payload) {
+  const data = await (await fetch(path, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+  })).json();
+  document.getElementById("logBox").textContent = JSON.stringify({
+    state: data.ui_state?.state,
+    driving_load: data.ui_state?.driving_load,
+    engine: data.ui_state?.source_engine,
+    reply: data.ui_state?.subtitle_ai,
+    muse_task: data.muse_task,
+    hazard: data.hazard_result,
+    esp32_json_line: data.esp32_json_line
+  }, null, 2);
 }
 function sendText() {
-  const input = document.getElementById("cmdInput");
-  const text = input.value.trim();
-  if (!text) return;
-  postJSON("/api/v1/interact/text", {text, synthesize_audio: false});
-  input.value = "";
+  const el = document.getElementById("cmdInput");
+  if (!el.value.trim()) return;
+  post("/api/v1/interact/text", {text: el.value.trim(), synthesize_audio: true});
+  el.value = "";
 }
-function sendSensor(event, data) {
-  postJSON("/api/v1/sensor/event", {type: "event", event, data, synthesize_audio: false});
+function quick(t) { post("/api/v1/interact/text", {text: t, synthesize_audio: true}); }
+function demo(scene) { post("/api/v1/demo/trigger", {scene, synthesize_audio: true}); }
+function sensor(event, data) { post("/api/v1/sensor/event", {type: "event", event, data, synthesize_audio: true}); }
+function sendRoll(roll) {
+  document.getElementById("rollVal").textContent = roll + "°";
+  fetch("/api/v1/sensor/event", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({type: "telemetry", data: {roll: Number(roll), accel_x: 0, accel_y: Number(roll)/42.0, accel_z: 1.0, distance_mm: 700, vbat: 5.0}, synthesize_audio: true})
+  });
 }
-function triggerDemo(scene) {
-  postJSON("/api/v1/demo/trigger", {scene, synthesize_audio: false});
-}
+</script>
+</body>
+</html>
+"""
 
-async function pollState() {
-  try {
-    const res = await fetch(GX10_API + "/api/v1/state");
-    const data = await res.json();
-    applyUI(data);
-  } catch (e) {}
+# ===== 页面 4：/journal 行车手账 =====
+JOURNAL_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>今日出行情绪与旅拍手账 · 星果 × 华硕 GX10</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0B1220; color: #EAF4FF; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; padding: 18px; max-width: 860px; margin: 0 auto; line-height: 1.55; }
+  .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; }
+  .nav a { color: #7CC7FF; text-decoration: none; padding: 6px 12px; background: #14223A; border-radius: 10px; font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .stat { background: #121D33; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 12px; text-align: center; }
+  .stat .num { font-size: 26px; font-weight: 700; color: #4BE3FF; }
+  .stat .lbl { font-size: 12px; color: #90ABC9; }
+  .card { background: #121D33; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 15px; margin-bottom: 14px; }
+  button.primary { padding: 9px 16px; border-radius: 10px; border: 1px solid #35B2FF; background: #007FD8; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; }
+  .event-item { border-bottom: 1px solid rgba(255,255,255,0.08); padding: 10px 0; display: flex; gap: 12px; align-items: flex-start; }
+  .event-item:last-child { border-bottom: none; }
+  .thumb { width: 96px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); }
+</style>
+</head>
+<body>
+  <div class="nav">
+    <h1 style="font-size:20px;">今日出行情绪、路障记录与旅拍手账</h1>
+    <div style="display:flex;gap:8px;">
+      <a href="/face">纯享副驾屏</a>
+      <a href="/settings">设置/清单</a>
+      <a href="/director">遥控台</a>
+    </div>
+  </div>
+  <div class="stats" id="statsGrid"></div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+      <strong style="color:#8DD2FF;">华硕 GX10 私有大脑 · 行程复盘摘要</strong>
+      <button class="primary" onclick="genSummary()">一键生成今日手账总结</button>
+    </div>
+    <div id="summaryBox" style="color:#E8F4FF;font-size:15px;">点击上方按钮，由华硕 GX10 私有超算或当前选定模型汇总今日驾驶平稳度、路障留影、Muse 代办与沿途旅拍。</div>
+    <div id="summaryEngine" style="font-size:12px;color:#7EA0C4;margin-top:6px;"></div>
+  </div>
+  <div class="card">
+    <strong style="color:#8DD2FF;display:block;margin-bottom:8px;">行车事件与后置镜头抓拍流水</strong>
+    <div id="eventsList">暂无记录</div>
+  </div>
+<script>
+function render(j) {
+  document.getElementById("statsGrid").innerHTML = `
+    <div class="stat"><div class="num">${j.smoothness_score}</div><div class="lbl">驾驶平稳度评分</div></div>
+    <div class="stat"><div class="num">${j.stats.snapshots}</div><div class="lbl">后置前视抓拍</div></div>
+    <div class="stat"><div class="num">${j.stats.interactions}</div><div class="lbl">AI 互动次数</div></div>
+    <div class="stat"><div class="num">${j.stats.hard_brakes}</div><div class="lbl">高危预警/急刹</div></div>
+    <div class="stat"><div class="num">${j.stats.touches}</div><div class="lbl">摸头解压</div></div>
+  `;
+  if (j.last_summary) {
+    document.getElementById("summaryBox").textContent = j.last_summary.summary;
+    document.getElementById("summaryEngine").textContent = `复盘引擎: ${j.last_summary.engine}`;
+  }
+  const el = document.getElementById("eventsList");
+  el.innerHTML = (j.events && j.events.length)
+    ? j.events.map(ev => `<div class="event-item">${ev.snapshot_url ? `<img class="thumb" src="${ev.snapshot_url}" />` : ''}<div style="flex:1;"><div style="font-size:13px;color:#7CC7FF;">[${ev.time_str}] ${ev.title} (${ev.emotion})</div><div style="font-size:14px;margin-top:3px;">${ev.detail}</div></div></div>`).join("")
+    : "<div style='color:#7E9AB8;font-size:13px;'>暂无记录</div>";
 }
-setInterval(pollState, 900);
-pollState();
+async function loadJournal() { render(await (await fetch("/api/v1/journal")).json()); }
+async function genSummary() {
+  document.getElementById("summaryBox").textContent = "正在复盘...";
+  const data = await (await fetch("/api/v1/journal/summarize", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json();
+  if (data.journal) render(data.journal);
+}
+loadJournal(); setInterval(loadJournal, 4000);
 </script>
 </body>
 </html>
@@ -278,50 +716,87 @@ pollState();
 
 
 class PineconeUIServer:
-    """运行于松果 CAM 的表情屏幕 Web 服务，可直接全屏显示在触摸屏上."""
+    """松果 CAM 四页 Web UI 与同源反向代理服务."""
 
-    def __init__(
-        self,
-        gx10_url: str = "http://127.0.0.1:8080",
-        host: str = "0.0.0.0",
-        port: int = 8090,
-    ) -> None:
-        self.gx10_url = gx10_url.rstrip("/")
+    def __init__(self, gx10_url: str = "http://127.0.0.1:8080", host: str = "0.0.0.0", port: int = 8090) -> None:
+        self.brain_url = gx10_url.rstrip("/")
         self.host = host
         self.port = port
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
-        page_bytes = UI_HTML_PAGE.replace("__GX10_URL__", self.gx10_url).encode("utf-8")
-        gx10_url = self.gx10_url
+        brain_url = self.brain_url
+        pages = {
+            "/": FACE_HTML.encode("utf-8"),
+            "/index.html": FACE_HTML.encode("utf-8"),
+            "/face": FACE_HTML.encode("utf-8"),
+            "/settings": SETTINGS_HTML.encode("utf-8"),
+            "/director": DIRECTOR_HTML.encode("utf-8"),
+            "/journal": JOURNAL_HTML.encode("utf-8"),
+        }
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, fmt: str, *args: Any) -> None:
                 logger.debug("Pinecone UI HTTP: " + fmt, *args)
 
-            def do_GET(self) -> None:  # noqa: N802
-                if self.path in ("/", "/index.html"):
-                    self.send_response(HTTPStatus.OK)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Content-Length", str(len(page_bytes)))
-                    self.end_headers()
-                    self.wfile.write(page_bytes)
-                    return
-
-                if self.path == "/api/ui_state":
-                    try:
-                        with urllib.request.urlopen(f"{gx10_url}/api/v1/state", timeout=2.0) as r:
-                            raw = r.read()
-                    except Exception as exc:
-                        raw = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
-                    self.send_response(HTTPStatus.OK)
+            def _proxy(self, method: str, target_path: str) -> None:
+                body = b""
+                if method == "POST":
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = self.rfile.read(length) if length > 0 else b""
+                req = urllib.request.Request(
+                    f"{brain_url}{target_path}",
+                    data=body if method == "POST" else None,
+                    headers={"Content-Type": "application/json"} if method == "POST" else {},
+                    method=method,
+                )
+                try:
+                    with urlopen_smart(req, timeout=16.0) as r:
+                        raw = r.read()
+                        ctype = r.headers.get("Content-Type", "application/json; charset=utf-8")
+                        self.send_response(r.status)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.end_headers()
+                        self.wfile.write(raw)
+                except urllib.error.HTTPError as he:
+                    raw = he.read()
+                    self.send_response(he.code)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                    return
+                except Exception as exc:
+                    raw = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
+                    self.send_response(HTTPStatus.BAD_GATEWAY)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
 
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path in pages:
+                    raw = pages[self.path]
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                if self.path == "/api/ui_state":
+                    self._proxy("GET", "/api/v1/state")
+                    return
+                if self.path.startswith("/api/v1/") or self.path == "/health":
+                    self._proxy("GET", self.path)
+                    return
+                self.send_response(HTTPStatus.NOT_FOUND)
+                self.end_headers()
+
+            def do_POST(self) -> None:  # noqa: N802
+                if self.path.startswith("/api/v1/"):
+                    self._proxy("POST", self.path)
+                    return
                 self.send_response(HTTPStatus.NOT_FOUND)
                 self.end_headers()
 
@@ -331,12 +806,10 @@ class PineconeUIServer:
         self._httpd = ThreadingHTTPServer((self.host, self.port), self._make_handler())
         self.port = int(self._httpd.server_address[1])
         self._thread = threading.Thread(
-            target=self._httpd.serve_forever,
-            name="PineconeUIServer",
-            daemon=True,
+            target=self._httpd.serve_forever, name="PineconeUIServer", daemon=True
         )
         self._thread.start()
-        logger.info("松果 CAM 屏幕表情 UI 服务已启动: http://127.0.0.1:%d", self.port)
+        logger.info("松果 CAM 四页 Web UI 已启动: http://127.0.0.1:%d", self.port)
         return self.port
 
     def stop(self) -> None:

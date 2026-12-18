@@ -1,9 +1,17 @@
 {
   "system": {
     "robot_name": "星果",
+    "product_mode": "gasoline_car_copilot",
     "wake_words": ["你好小果", "小果小果", "嗨小果", "你好星果"],
     "followup_window_sec": 6.0,
-    "sleep_timeout_sec": 300.0
+    "sleep_timeout_sec": 300.0,
+    "runtime_profile_path": "./config/runtime_profile.json"
+  },
+  "account": {
+    "logged_in": true,
+    "username": "燃油车车主",
+    "car_model": "经典燃油车 (无智驾)",
+    "active_provider": "pinecone_builtin"
   },
   "network": {
     "gx10_host": "0.0.0.0",
@@ -13,24 +21,104 @@
     "pinecone_ui_port": 8090
   },
   "ai_backends": {
-    "llm_mode": "hybrid",
-    "cloud_llm": {
-      "enabled": true,
-      "base_url": "https://api.openai.com/v1",
-      "api_key_env": "ROBOT_CLOUD_API_KEY",
-      "model": "gpt-4o-mini",
-      "timeout_sec": 4.5
-    },
-    "gx10_local_llm": {
-      "enabled": true,
-      "base_url": "http://127.0.0.1:11434/v1",
-      "api_key": "ollama",
-      "model": "qwen2.5:14b",
-      "timeout_sec": 5.0
+    "active_provider": "pinecone_builtin",
+    "fallback_order": ["pinecone_builtin", "gx10_private", "dashscope", "deepseek", "offline"],
+    "providers": {
+      "pinecone_builtin": {
+        "label": "松果内置模型 (OpenBMB MiniCPM · 优先)",
+        "enabled": true,
+        "base_url": "http://127.0.0.1:8000/v1",
+        "api_key_env": "PINECONE_MODEL_API_KEY",
+        "api_key": "pinecone-local",
+        "model": "minicpm-o",
+        "vision_model": "minicpm-v",
+        "supports_vision": true,
+        "timeout_sec": 5.0,
+        "force_json": false,
+        "notes": "优先调用松果 CAM 内置或 OpenBMB 官方 MiniCPM 全模态/视觉模型"
+      },
+      "gx10_private": {
+        "label": "华硕 GX10 私有超算大脑 (家庭/展台私有云)",
+        "enabled": true,
+        "base_url": "http://127.0.0.1:11434/v1",
+        "api_key_env": "GX10_API_KEY",
+        "api_key": "ollama",
+        "model": "qwen2.5:14b",
+        "vision_model": "minicpm-v",
+        "supports_vision": true,
+        "timeout_sec": 8.0,
+        "force_json": true,
+        "notes": "不放车上！位于家中或展台的私有推理节点，零隐私外泄与重度行程复盘"
+      },
+      "dashscope": {
+        "label": "阿里云通义千问 (Qwen / Qwen-VL)",
+        "enabled": true,
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "api_key_env": "DASHSCOPE_API_KEY",
+        "api_key": "",
+        "model": "qwen-plus",
+        "vision_model": "qwen-vl-plus",
+        "supports_vision": true,
+        "timeout_sec": 6.0,
+        "force_json": true,
+        "notes": "支持国内直连与高准确度多模态看前路"
+      },
+      "deepseek": {
+        "label": "DeepSeek (高性价比对话)",
+        "enabled": true,
+        "base_url": "https://api.deepseek.com/v1",
+        "api_key_env": "DEEPSEEK_API_KEY",
+        "api_key": "",
+        "model": "deepseek-chat",
+        "vision_model": "",
+        "supports_vision": false,
+        "timeout_sec": 6.0,
+        "force_json": true,
+        "notes": "长途闲聊极佳；视觉提问自动回退到松果内置 MiniCPM-V 或多模态后端"
+      },
+      "doubao": {
+        "label": "火山引擎豆包 (Doubao)",
+        "enabled": true,
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "api_key_env": "ARK_API_KEY",
+        "api_key": "",
+        "model": "doubao-1-5-pro-32k-250115",
+        "vision_model": "doubao-1-5-vision-pro-32k-250115",
+        "supports_vision": true,
+        "timeout_sec": 6.0,
+        "force_json": false,
+        "notes": "需在控制台填写推理接入点 ID 或官方模型 ID"
+      },
+      "zhipu": {
+        "label": "智谱清言 (GLM-4 / GLM-4V)",
+        "enabled": true,
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "api_key_env": "ZHIPU_API_KEY",
+        "api_key": "",
+        "model": "glm-4-flash",
+        "vision_model": "glm-4v-flash",
+        "supports_vision": true,
+        "timeout_sec": 6.0,
+        "force_json": false,
+        "notes": "支持免费/高速多模态 Flash 视觉识图"
+      },
+      "openai_custom": {
+        "label": "OpenAI / 自定义兼容 API",
+        "enabled": true,
+        "base_url": "https://api.openai.com/v1",
+        "api_key_env": "ROBOT_CLOUD_API_KEY",
+        "api_key": "",
+        "model": "gpt-4o-mini",
+        "vision_model": "gpt-4o-mini",
+        "supports_vision": true,
+        "timeout_sec": 6.0,
+        "force_json": true,
+        "notes": "兼容任意 OpenAI Chat Completions 协议服务商"
+      }
     },
     "asr": {
       "provider": "auto",
-      "cloud_base_url": "https://api.openai.com/v1",
+      "cloud_base_url": "http://127.0.0.1:8000/v1",
       "api_key_env": "ROBOT_CLOUD_API_KEY",
       "cloud_model": "whisper-1",
       "local_whisper_model": "small",
@@ -39,13 +127,16 @@
     "tts": {
       "provider": "auto",
       "edge_tts_voice": "zh-CN-XiaoxiaoNeural",
-      "cloud_base_url": "https://api.openai.com/v1",
+      "cloud_base_url": "http://127.0.0.1:8000/v1",
       "api_key_env": "ROBOT_CLOUD_API_KEY",
       "cloud_model": "tts-1",
-      "cloud_voice": "nova"
+      "cloud_voice": "nova",
+      "cache_dir": "./cache/tts"
     }
   },
   "hardware": {
+    "has_gimbal": false,
+    "camera_mount": "rear_fixed_windshield",
     "esp32_transport": "simulator",
     "serial": {
       "port": "/dev/ttyUSB0",
@@ -56,38 +147,53 @@
       "host": "192.168.1.50",
       "port": 9000
     },
-    "gimbal_limits": {
-      "yaw_min": 20,
-      "yaw_max": 160,
-      "yaw_center": 90,
-      "pitch_min": 50,
-      "pitch_max": 130,
-      "pitch_center": 90,
-      "speed_min": 30,
-      "speed_max": 180,
-      "speed_default": 100,
-      "invert_yaw": false,
-      "invert_pitch": false
-    },
     "light_limits": {
       "max_brightness": 85,
       "default_brightness": 70
     },
     "sensor_thresholds": {
-      "proximity_greet_mm": 350,
-      "imu_tilt_alert_deg": 38.0,
+      "proximity_greet_mm": 380,
+      "wave_gesture_mm": 150,
+      "imu_brake_g": 0.65,
+      "imu_bump_g": 0.85,
+      "imu_tilt_alert_deg": 35.0,
       "touch_cooldown_sec": 3.0,
       "proximity_cooldown_sec": 25.0,
-      "imu_cooldown_sec": 5.0
+      "wave_cooldown_sec": 2.5,
+      "imu_cooldown_sec": 4.5
     }
+  },
+  "camera": {
+    "device_index": 0,
+    "width": 640,
+    "height": 480,
+    "jpeg_quality": 78,
+    "save_dir": "./cache/snapshots"
+  },
+  "reminders": {
+    "store_path": "./config/reminders.json"
+  },
+  "navigation": {
+    "amap_key": "",
+    "origin_city": "杭州",
+    "origin_coord": "120.155070,30.274084"
+  },
+  "muse_agent": {
+    "webhook_url": "",
+    "webhook_type": "auto"
+  },
+  "hazard_watch": {
+    "enabled": false,
+    "interval_sec": 3.5
   },
   "audio": {
     "sample_rate": 16000,
     "channels": 1,
     "frame_duration_ms": 30,
-    "vad_rms_threshold": 450,
+    "vad_rms_threshold": 480,
     "vad_silence_ms": 700,
     "max_record_sec": 8.0,
+    "post_tts_drain_sec": 0.35,
     "sherpa_kws_model_dir": "./models/sherpa-onnx-kws-zipformer-wenetspeech"
   }
 }

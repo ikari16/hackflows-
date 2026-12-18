@@ -1,4 +1,4 @@
-"""标准协议定义：涵盖 LLM 结构化输出、ESP32-S3 控制/遥测帧以及屏幕表情 UI 状态帧."""
+"""标准协议定义：面向无云台燃油车 AI 副驾（松果 CAM 正面交互 + 后置前视眼 + ESP32-S3 灯光/行车传感）."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 
 class RobotState(str, Enum):
-    """机器人全局交互状态机枚举（与成员5屏幕 UI 严格对齐）."""
+    """机器人全局交互状态机枚举（与成员5屏幕 UI & ESP32 严格对齐）."""
 
     BOOTING = "BOOTING"
     IDLE = "IDLE"
@@ -19,11 +19,12 @@ class RobotState(str, Enum):
     THINKING = "THINKING"
     SPEAKING = "SPEAKING"
     SLEEP = "SLEEP"
+    ALERT = "ALERT"
     ERROR = "ERROR"
 
 
 class Emotion(str, Enum):
-    """屏幕表情枚举（对接成员5：济宁下小雨）."""
+    """屏幕表情枚举（对接成员5：济宁下小雨，适配无智驾燃油车车载副驾场景）."""
 
     NEUTRAL = "neutral"
     HAPPY = "happy"
@@ -34,10 +35,11 @@ class Emotion(str, Enum):
     DIZZY = "dizzy"
     SLEEPY = "sleepy"
     SURPRISED = "surprised"
+    ALERT = "alert"
 
 
 class LightMode(str, Enum):
-    """WS2812 灯光模式枚举（对接成员3：北辰浅港）."""
+    """WS2812 车内氛围与警示灯光模式枚举（对接成员3：北辰浅港）."""
 
     OFF = "off"
     SOLID = "solid"
@@ -45,23 +47,27 @@ class LightMode(str, Enum):
     BLINK = "blink"
     RAINBOW = "rainbow"
     SPEAKING = "speaking"
+    ALERT_BRAKE = "alert_brake"
+    ALERT_HAZARD = "alert_hazard"
 
 
 @dataclass
-class GimbalKeyframe:
-    """单个云台动作关键帧."""
+class FaceMotion:
+    """无云台方案下的屏幕拟人动效：通过瞳孔视线偏移与 Q 弹表情动画替代物理转头."""
 
-    yaw: int = 90
-    pitch: int = 90
-    speed: int = 100
-    hold_ms: int = 0
+    motion: str = "idle"
+    eye_x: float = 0.0  # [-1.0 左瞟, +1.0 右瞟]
+    eye_y: float = 0.0  # [-1.0 抬头看, +1.0 低头看]
+    tilt_deg: float = 0.0  # 屏幕眼神随动作或 MPU6050 离心力轻微歪斜角度
+    duration_ms: int = 900
 
-    def to_dict(self) -> Dict[str, int]:
+    def to_dict(self) -> Dict[str, Any]:
         return {
-            "yaw": int(self.yaw),
-            "pitch": int(self.pitch),
-            "speed": int(self.speed),
-            "hold_ms": int(self.hold_ms),
+            "motion": self.motion,
+            "eye_x": round(float(self.eye_x), 3),
+            "eye_y": round(float(self.eye_y), 3),
+            "tilt_deg": round(float(self.tilt_deg), 2),
+            "duration_ms": int(self.duration_ms),
         }
 
 
@@ -92,14 +98,15 @@ class LightCommand:
 
 @dataclass
 class Esp32CommandFrame:
-    """下发给 ESP32-S3 的标准 JSON Lines 控制帧."""
+    """下发给 ESP32-S3 的标准 JSON Lines 控制帧（无云台精简版：灯光 + 表情状态同步 + 提示音）."""
 
     seq: int
     type: str = "cmd"
-    keyframes: Optional[List[GimbalKeyframe]] = None
     light: Optional[LightCommand] = None
-    reset_gimbal: bool = False
-    v: int = 1
+    state: str = RobotState.IDLE.value
+    emotion: str = Emotion.NEUTRAL.value
+    buzzer: Optional[str] = None  # "wake" | "alert" | "snap" | None
+    v: int = 2
 
     def to_dict(self) -> Dict[str, Any]:
         if self.type == "stop":
@@ -107,20 +114,18 @@ class Esp32CommandFrame:
                 "v": self.v,
                 "seq": self.seq,
                 "type": "stop",
-                "reset_gimbal": self.reset_gimbal,
+                "state": RobotState.IDLE.value,
+                "emotion": Emotion.NEUTRAL.value,
             }
-        payload: Dict[str, Any] = {
+        return {
             "v": self.v,
             "seq": self.seq,
             "type": self.type,
-            "gimbal": (
-                {"keyframes": [kf.to_dict() for kf in self.keyframes]}
-                if self.keyframes
-                else None
-            ),
+            "state": self.state,
+            "emotion": self.emotion,
             "light": self.light.to_dict() if self.light else None,
+            "buzzer": self.buzzer,
         }
-        return payload
 
     def to_json_line(self) -> str:
         """序列化为单行紧凑 JSON + 换行符，方便 ESP32 ArduinoJson 直接按行解析."""
@@ -134,9 +139,10 @@ class LLMIntentOutput:
     reply: str
     emotion: str = Emotion.NEUTRAL.value
     actions: List[str] = field(default_factory=list)
-    gimbal: Optional[Dict[str, Any]] = None
     light: Optional[Dict[str, Any]] = None
     expect_followup: bool = True
+    needs_vision: bool = False
+    save_snapshot: bool = False
     source: str = "llm"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -145,34 +151,35 @@ class LLMIntentOutput:
 
 @dataclass
 class SensorSnapshot:
-    """来自 ESP32-S3 的传感器实时状态快照（VL53L0X + MPU6050 + 触摸 + 电池）."""
+    """来自 ESP32-S3 的车载传感器实时状态快照（VL53L0X + MPU6050 + 触摸 + 电源）."""
 
     distance_mm: int = 800
     roll_deg: float = 0.0
     pitch_deg: float = 0.0
+    accel_x_g: float = 0.0  # 纵向加减速 G 值（负值=急刹车，正值=急加速）
+    accel_y_g: float = 0.0  # 横向过弯离心 G 值
+    accel_z_g: float = 1.0  # 垂向颠簸 G 值
     shake: bool = False
     touch_pressed: bool = False
-    yaw_servo: int = 90
-    pitch_servo: int = 90
-    vbat: float = 4.10
+    vbat: float = 5.0
     updated_at: float = field(default_factory=time.time)
 
     def to_prompt_context(self) -> str:
-        """转换为注入大模型的简短具身环境描述."""
+        """转换为注入大模型的简短车载具身感知描述."""
         prox_desc = (
-            f"有人距离很近({self.distance_mm}mm)"
+            f"车内人员靠得很近({self.distance_mm}mm)"
             if self.distance_mm < 400
-            else f"前方距离{self.distance_mm}mm"
+            else f"前方测距{self.distance_mm}mm"
         )
-        posture_desc = (
-            "机身正在被倾斜或摇晃"
-            if (self.shake or abs(self.roll_deg) > 30 or abs(self.pitch_deg) > 30)
-            else "机身平稳放置于桌面"
-        )
+        if abs(self.accel_x_g) >= 0.55:
+            drive_desc = "车辆刚刚发生明显急刹或急加速"
+        elif self.shake or abs(self.roll_deg) > 28 or abs(self.pitch_deg) > 28:
+            drive_desc = "路面颠簸或机身大幅倾斜"
+        else:
+            drive_desc = "车辆行驶/停放平稳"
         return (
-            f"[当前传感器感知] {prox_desc}；{posture_desc}；"
-            f"当前云台角度(Yaw={self.yaw_servo}°, Pitch={self.pitch_servo}°)；"
-            f"电池电压={self.vbat:.2f}V。"
+            f"[车载传感器实时感知] {prox_desc}；{drive_desc}；"
+            f"横向倾角={self.roll_deg:.1f}°、纵向G值={self.accel_x_g:.2f}G；供电={self.vbat:.2f}V。"
         )
 
 
@@ -186,9 +193,21 @@ class UIStateFrame:
     subtitle_ai: str = ""
     light_hex: str = "#00B4FF"
     light_mode: str = LightMode.BREATHE.value
-    gimbal_yaw: int = 90
-    gimbal_pitch: int = 90
+    face_motion: Dict[str, Any] = field(default_factory=lambda: FaceMotion().to_dict())
+    imu_eye_x: float = 0.0  # MPU6050 实时重力/惯性驱动的眼球额外偏移
+    imu_eye_y: float = 0.0
+    imu_tilt_deg: float = 0.0
+    active_provider: str = "pinecone_builtin"
+    active_provider_label: str = "松果内置模型"
     source_engine: str = "init"
+    audio_event_id: int = 0
+    last_snapshot_url: str = ""
+    muted: bool = False
+    driving_load: str = "low"
+    driving_load_reason: str = "行驶平稳/驻车安全"
+    pending_muse: Optional[Dict[str, Any]] = None
+    active_hazard: Optional[Dict[str, Any]] = None
+    active_nav: Optional[Dict[str, Any]] = None
     timestamp: float = field(default_factory=time.time)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -200,7 +219,22 @@ class UIStateFrame:
             "subtitle_ai": self.subtitle_ai,
             "light_hex": self.light_hex,
             "light_mode": self.light_mode,
-            "gimbal": {"yaw": self.gimbal_yaw, "pitch": self.gimbal_pitch},
+            "face_motion": self.face_motion,
+            "imu_physics": {
+                "eye_x": round(self.imu_eye_x, 3),
+                "eye_y": round(self.imu_eye_y, 3),
+                "tilt_deg": round(self.imu_tilt_deg, 2),
+            },
+            "active_provider": self.active_provider,
+            "active_provider_label": self.active_provider_label,
             "source_engine": self.source_engine,
+            "audio_event_id": self.audio_event_id,
+            "last_snapshot_url": self.last_snapshot_url,
+            "muted": self.muted,
+            "driving_load": self.driving_load,
+            "driving_load_reason": self.driving_load_reason,
+            "pending_muse": self.pending_muse,
+            "active_hazard": self.active_hazard,
+            "active_nav": self.active_nav,
             "timestamp": self.timestamp,
         }
