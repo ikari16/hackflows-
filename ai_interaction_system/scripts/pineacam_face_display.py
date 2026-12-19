@@ -172,6 +172,7 @@ class _StatePoller:
             },
         }
         self.patrol_state: dict = {"enabled": False, "scan_count": 0, "last_summary": ""}
+        self.mcp_state: dict = {"enabled_mcp_count": 0, "total_discovered_tools": 0, "enabled_channel_count": 0}
         self.active_mode: str = "demo_booth"
         self.volume_pct: int = 80
         self._optimistic_until: float = 0.0
@@ -188,6 +189,7 @@ class _StatePoller:
                     ui = data.get("ui_state")
                     wk = data.get("wake_words")
                     pt = data.get("patrol")
+                    mc = data.get("mcp_hub")
                     am = data.get("active_mode")
                     now = time.monotonic()
                     with self._lock:
@@ -195,6 +197,8 @@ class _StatePoller:
                             self.wake_state = wk
                         if isinstance(pt, dict):
                             self.patrol_state = pt
+                        if isinstance(mc, dict):
+                            self.mcp_state = mc
                         if isinstance(am, str) and am:
                             self.active_mode = am
                         if isinstance(ui, dict):
@@ -240,7 +244,7 @@ class _StatePoller:
         _post_json_async(self.api_base, "/api/v1/hardware/volume", {"volume": val})
         return val
 
-    def get(self) -> Tuple[dict, dict, int, dict, str]:
+    def get(self) -> Tuple[dict, dict, int, dict, str, dict]:
         with self._lock:
             return (
                 dict(self.ui_state),
@@ -248,6 +252,7 @@ class _StatePoller:
                 int(self.volume_pct),
                 dict(self.patrol_state),
                 str(self.active_mode),
+                dict(self.mcp_state),
             )
 
 
@@ -378,17 +383,17 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     T0_THR_STR = (316, 404, 140, 48)
     T0_RESET = (472, 404, 148, 48)
 
-    # 二级页签 1：车载功能（真镜头扫描 + 巡检开关 + 演练 + 下车清单 + Muse + 导航）
+    # 二级页签 1：车载与云端 MCP 功能（真镜头扫描 + 巡检 + 滑坡演示 + 报平安 + 写待办 + 车家互联）
     T1_REAL_SCAN = (20, 82, 192, 92)
     T1_PATROL = (224, 82, 192, 92)
     T1_LAND = (428, 82, 192, 92)
-    T1_PARK = (20, 188, 192, 92)
-    T1_MUSE = (224, 188, 192, 92)
-    T1_NAV = (428, 188, 192, 92)
+    T1_MUSE = (20, 188, 192, 92)
+    T1_TODO = (224, 188, 192, 92)
+    T1_HOME = (428, 188, 192, 92)
 
-    T1_L_ORA = (20, 312, 112, 52)
-    T1_L_BLU = (142, 312, 112, 52)
-    T1_L_MNT = (264, 312, 112, 52)
+    T1_PARK = (20, 312, 112, 52)
+    T1_L_ORA = (142, 312, 112, 52)
+    T1_L_BLU = (264, 312, 112, 52)
     T1_L_OFF = (386, 312, 112, 52)
     T1_CLEAR = (508, 312, 112, 52)
 
@@ -453,9 +458,12 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     try:
         while _running and not app.need_exit():
             now = time.monotonic()
-            ui, wk, vol_pct, pt_state, cur_mode = poller.get()
+            ui, wk, vol_pct, pt_state, cur_mode, mcp_st = poller.get()
             patrol_on = bool(pt_state.get("enabled", False))
             patrol_cnt = int(pt_state.get("scan_count", 0))
+            mcp_cnt = int(mcp_st.get("enabled_mcp_count", 0))
+            mcp_tools = int(mcp_st.get("total_discovered_tools", 0))
+            bot_cnt = int(mcp_st.get("enabled_channel_count", 0))
             skin = str(ui.get("active_skin", "tuanzi"))
             t_state = str(ui.get("tuanzi_state", "idle"))
             hazard = ui.get("active_hazard")
@@ -519,9 +527,14 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                                 api_base,
                                 "/api/v1/muse/approve",
                                 {"method": "screen_tap", "synthesize_audio": False},
-                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "Muse 任务已授权执行"), 5.0),
+                                on_done=lambda d: show_msg(
+                                    (d.get("muse_task") or {}).get("receipt", {}).get("delivery", {}).get("note")
+                                    or d.get("ui_state", {}).get("subtitle_ai")
+                                    or "云端 MCP / 机器人任务已授权执行",
+                                    6.0,
+                                ),
                             )
-                            show_msg("已授权执行 Muse 个人代办")
+                            show_msg("已授权，正在执行云端 MCP / 机器人推送...")
                         elif hazard:
                             show_msg("高危路障锁定中，点右上角「解除」清除", 2.5)
                         elif t_state == "moku":
@@ -624,6 +637,33 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                             _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "landslide", "synthesize_audio": False})
                             show_msg("已触发远距山体滑坡高危预警", 5.0)
                             view_mode = "home"
+                        elif _in_rect(tx, ty, T1_MUSE):
+                            _post_json_async(
+                                api_base,
+                                "/api/v1/interact/text",
+                                {"text": "帮我给家人发个消息说前方路况良好正在回家", "synthesize_audio": False},
+                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "报平安已起草，点头像推云端"), 6.0),
+                            )
+                            show_msg("报平安已起草，返回主屏点头像授权发送")
+                            view_mode = "home"
+                        elif _in_rect(tx, ty, T1_TODO):
+                            _post_json_async(
+                                api_base,
+                                "/api/v1/interact/text",
+                                {"text": "帮我写个待办：到达目的地后给客户发项目报价", "synthesize_audio": False},
+                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "云端待办已起草，点头像授权"), 6.0),
+                            )
+                            show_msg("云端待办已起草，返回主屏点头像授权写入")
+                            view_mode = "home"
+                        elif _in_rect(tx, ty, T1_HOME):
+                            _post_json_async(
+                                api_base,
+                                "/api/v1/interact/text",
+                                {"text": "快到家了帮我提前打开家里客厅空调", "synthesize_audio": False},
+                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "车家互联指令已就绪，点头像执行"), 6.0),
+                            )
+                            show_msg("车家互联开空调已起草，返回主屏点头像执行")
+                            view_mode = "home"
                         elif _in_rect(tx, ty, T1_PARK):
                             _post_json_async(
                                 api_base,
@@ -633,32 +673,12 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                             )
                             show_msg("正在播报熄火下车清单...")
                             view_mode = "home"
-                        elif _in_rect(tx, ty, T1_MUSE):
-                            _post_json_async(
-                                api_base,
-                                "/api/v1/interact/text",
-                                {"text": "帮我给家人发个消息说前方路况良好正在回家", "synthesize_audio": False},
-                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "Muse 已起草，点头像一键授权"), 6.0),
-                            )
-                            show_msg("Muse 正在起草消息，返回主屏点头像授权")
-                            view_mode = "home"
-                        elif _in_rect(tx, ty, T1_NAV):
-                            _post_json_async(
-                                api_base,
-                                "/api/v1/harness/tool/check_vehicle_and_nav",
-                                {"query_fuel": True},
-                                on_done=lambda d: show_msg(d.get("spoken_reply", "已查询沿途服务区"), 6.0),
-                            )
-                            show_msg("正在查询最近服务区与加油站...")
                         elif _in_rect(tx, ty, T1_L_ORA):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "breathe", "color": "落日橙", "brightness": 72})
                             show_msg("氛围灯：落日橙")
                         elif _in_rect(tx, ty, T1_L_BLU):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "solid", "color": "冰蓝", "brightness": 82})
                             show_msg("氛围灯：冰蓝提神")
-                        elif _in_rect(tx, ty, T1_L_MNT):
-                            _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "breathe", "color": "薄荷绿", "brightness": 65})
-                            show_msg("氛围灯：薄荷护眼")
                         elif _in_rect(tx, ty, T1_L_OFF):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "off", "brightness": 0})
                             show_msg("氛围灯已关闭")
@@ -781,10 +801,11 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                 st_zh = STATE_ZH.get(t_state, t_state)
                 load_zh = "高负荷" if driving_load == "high" else "平稳"
                 pt_tag = " · 巡检中" if patrol_on else ""
+                cloud_tag = f" · 云端{mcp_cnt + bot_cnt}" if (mcp_cnt + bot_cnt) > 0 else ""
                 if moku_count > 0:
-                    line1 = f"{skin_zh} · {st_zh} · 功德 {moku_count} · 音量 {vol_pct}%{pt_tag}"
+                    line1 = f"{skin_zh} · {st_zh} · 功德 {moku_count} · 音量 {vol_pct}%{pt_tag}{cloud_tag}"
                 else:
-                    line1 = f"{skin_zh} · {st_zh} · 音量 {vol_pct}% · 驾驶{load_zh}{pt_tag}"
+                    line1 = f"{skin_zh} · {st_zh} · 音量 {vol_pct}% · {load_zh}{pt_tag}{cloud_tag}"
 
                 line2_raw = (
                     home_toast
@@ -865,20 +886,21 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                         scale=0.82,
                     )
                     _draw_flat_btn(canvas, image, T1_LAND, "滑坡预警演示", "红黄爆闪 · 锁定", accent_bar=C_RED, scale=0.84)
-                    _draw_flat_btn(canvas, image, T1_PARK, "熄火下车清单", "常带物品 + 待办", accent_bar=C_AMBER, scale=0.84)
-                    _draw_flat_btn(canvas, image, T1_MUSE, "Muse 发消息", "点头像推至手机", accent_bar=C_WHITE, scale=0.84)
-                    _draw_flat_btn(canvas, image, T1_NAV, "沿途加油站", "高德路线检索", accent_bar=C_OK, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_MUSE, "Muse 报平安", "推至群机器人/微信", accent_bar=C_WHITE, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_TODO, "云端写待办", "MCP 日程/飞书", accent_bar=(90, 175, 240), scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_HOME, "车家开空调", "HA / 智能家居", accent_bar=C_OK, scale=0.84)
 
-                    canvas.draw_string(22, 288, "车内氛围灯与警报复位", color=_rgb(image, C_MUTED), scale=0.74)
+                    canvas.draw_string(22, 288, "下车清单 · 车内氛围灯 · 警报复位", color=_rgb(image, C_MUTED), scale=0.74)
+                    _draw_flat_btn(canvas, image, T1_PARK, "下车清单", accent_bar=C_AMBER, scale=0.78)
                     _draw_flat_btn(canvas, image, T1_L_ORA, "暖橙灯", accent_bar=(232, 122, 48), scale=0.78)
                     _draw_flat_btn(canvas, image, T1_L_BLU, "冰蓝灯", accent_bar=(65, 165, 245), scale=0.78)
-                    _draw_flat_btn(canvas, image, T1_L_MNT, "薄荷灯", accent_bar=(55, 200, 145), scale=0.78)
                     _draw_flat_btn(canvas, image, T1_L_OFF, "关灯", scale=0.78)
                     _draw_flat_btn(canvas, image, T1_CLEAR, "清警报", fill=C_CARD_2, border=C_LINE_HI, scale=0.78)
 
                     canvas.draw_rect(20, 386, W - 40, 1, color=_rgb(image, C_LINE), thickness=-1)
-                    msg_p = panel_toast if now < panel_toast_until and panel_toast else "点击上方卡片可直接演练对应车载能力"
-                    canvas.draw_string(22, 404, _trim_zh(msg_p, 33), color=_rgb(image, C_TEXT_2), scale=0.80)
+                    default_cloud_msg = f"云端通道：{mcp_cnt} MCP ({mcp_tools} 工具) · {bot_cnt} 机器人账号（:8090/debug 配置）"
+                    msg_p = panel_toast if now < panel_toast_until and panel_toast else default_cloud_msg
+                    canvas.draw_string(22, 404, _trim_zh(msg_p, 35), color=_rgb(image, C_TEXT_2), scale=0.78)
 
                 elif active_tab == 2:
                     canvas.draw_string(22, 66, "副驾形象", color=_rgb(image, C_MUTED), scale=0.70)

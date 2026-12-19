@@ -450,9 +450,9 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
             <span class="kpi-s" id="kpiLoad">低负荷 · 安全</span>
           </div>
           <div class="kpi">
-            <span class="kpi-k">累计木鱼功德</span>
-            <span class="kpi-v mono" id="kpiMoku">0</span>
-            <span class="kpi-s">点击右侧随时解压</span>
+            <span class="kpi-k">云端 MCP & 机器人</span>
+            <span class="kpi-v mono" id="kpiCloud">0 · 0</span>
+            <span class="kpi-s" id="kpiCloudSub">点左侧「Muse」接入</span>
           </div>
         </div>
 
@@ -508,6 +508,9 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
                   <button class="sm" onclick="sensor('touch',{pressed:true},'摸头互动')">摸头互动</button>
                   <button class="sm" onclick="doPost('/api/v1/drowsy',{synthesize_audio:false},'防困提醒')">防困醒醒</button>
                   <button class="sm" onclick="doPost('/api/v1/parking/engine_off',{trigger:'console',synthesize_audio:false},'熄火下车清单')">熄火下车清单</button>
+                  <button class="sm" onclick="quickText('帮我写个待办：到公司后发项目报价')">云端写待办</button>
+                  <button class="sm" onclick="quickText('快到家了帮我提前打开家里客厅空调')">车家开空调</button>
+                  <button class="sm ghost" onclick="goView('muse')">配置云端 MCP →</button>
                 </div>
               </div>
 
@@ -1363,7 +1366,11 @@ async function refreshState() {
     document.getElementById("kpiState").textContent = stateName;
     document.getElementById("monStateCode").textContent = curTuanziState.toUpperCase();
     document.getElementById("kpiSmooth").textContent = data.smoothness_score ?? 100;
-    document.getElementById("kpiMoku").textContent = ui.moku_count ?? 0;
+    const mh = data.mcp_hub || {};
+    const kpiCloud = document.getElementById("kpiCloud");
+    const kpiCloudSub = document.getElementById("kpiCloudSub");
+    if (kpiCloud) kpiCloud.textContent = `${mh.enabled_mcp_count || 0} MCP · ${mh.enabled_channel_count || 0} 群`;
+    if (kpiCloudSub) kpiCloudSub.textContent = `已发现 ${mh.total_discovered_tools || 0} 个外部工具`;
     document.getElementById("ovMokuBtn").textContent = (ui.moku_count || 0) > 0 ? `敲木鱼 (${ui.moku_count})` : "敲木鱼";
     document.getElementById("ovExitMoku").style.display = curTuanziState === "moku" ? "inline-flex" : "none";
 

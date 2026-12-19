@@ -276,6 +276,20 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
     </details>
+
+    <details style="margin-top:2px;">
+      <summary style="font-size:12px;color:var(--text-3);cursor:pointer;">快速接入云端无线 MCP Server（高德 / 飞书 / Zapier / GX10）</summary>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+        <div class="g2">
+          <input type="text" id="appMcpName" placeholder="名称，如：高德地图 MCP" />
+          <input type="text" id="appMcpTok" placeholder="Bearer Token（可选）" />
+        </div>
+        <div class="row">
+          <input type="text" id="appMcpUrl" placeholder="标准 MCP URL，如 https://mcp.amap.com/mcp?key=..." />
+          <button class="sm primary" onclick="saveAppMcp()">接入</button>
+        </div>
+      </div>
+    </details>
   </section>
 
   <!-- 4. 一键场景模式（4 合 1 最方便入口） -->
@@ -456,6 +470,22 @@ async function saveHook() {
   if (res && res.ok) {
     document.getElementById("hookUrl").value = "";
     document.getElementById("appBotName").value = "";
+  }
+}
+
+async function saveAppMcp() {
+  const url = document.getElementById("appMcpUrl").value.trim();
+  if (!url) return;
+  const name = document.getElementById("appMcpName").value.trim() || "云端 MCP";
+  const auth_token = document.getElementById("appMcpTok").value.trim();
+  toast("正在握手发现 MCP 工具...");
+  const res = await postApi("/api/v1/mcp/servers", {name, url, auth_token, bind_intents: "all", auto_discover: true});
+  if (res && res.ok) {
+    const cnt = res.discovery ? (res.discovery.tools_count || 0) : 0;
+    toast(res.discovery && res.discovery.ok ? `已接入 ${name}（发现 ${cnt} 个工具）` : `已保存 ${name}（握手待重试）`);
+    document.getElementById("appMcpUrl").value = "";
+    document.getElementById("appMcpName").value = "";
+    document.getElementById("appMcpTok").value = "";
   }
 }
 

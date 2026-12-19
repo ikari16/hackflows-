@@ -416,10 +416,13 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <h2>2. 类 Muse 个人助理（真发消息 Webhook）& 联网导航（高德 Web API）</h2>
+    <h2>2. 云端无线 MCP / 多平台机器人账号 & 联网导航（高德 Web API）</h2>
+    <div style="font-size:12.5px;color:#9BB4D0;margin-bottom:8px;">
+      已升级支持接入任意标准 <strong>Cloud MCP Server</strong>（高德/飞书/Notion/Zapier/n8n/GX10）及 <strong>10 大平台机器人账号</strong>（飞书加签/企微/钉钉/Server酱微信/PushPlus/Bark/Telegram/Home Assistant），推荐前往 <a href="/debug" style="color:#7EE3FF;">/debug → Muse 手机联动</a> 或 <a href="/app" style="color:#7EE3FF;">/app 车主伴侣页</a> 可视化管理与一键实测。
+    </div>
     <div class="grid">
       <div>
-        <label>发消息 Webhook URL（填飞书 / 企微 / 钉钉 / Bark 链接即可现场真推手机！）</label>
+        <label>兼容快捷单通道 Webhook URL（可选）</label>
         <input id="webhookUrl" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/... 或 https://api.day.app/你的Key" />
       </div>
       <div>
@@ -431,7 +434,10 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
         <input id="originCity" placeholder="杭州" />
       </div>
     </div>
-    <div class="btn-row"><button class="primary" onclick="saveIntegrations()">保存导航与 Muse 通道</button></div>
+    <div class="btn-row">
+      <button class="primary" onclick="saveIntegrations()">保存导航与快捷通道</button>
+      <button onclick="location.href='/debug'">前往云端 MCP & 多平台机器人中心 →</button>
+    </div>
   </div>
 
   <div class="card">
@@ -757,7 +763,8 @@ DIRECTOR_HTML = r"""<!DOCTYPE html>
 <body>
   <div class="nav">
     <h1 style="font-size:18px;">星果 · 路演导演遥控与全能力演示台</h1>
-    <div style="display:flex;gap:8px;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="/app" style="background:#143628;color:#9effd4;font-weight:600;">车主手机页</a>
       <a href="/debug" style="background:#0e4a4e;color:#9efffa;font-weight:600;">集成调试台</a>
       <a href="/tuanzi">四皮肤动态屏</a>
       <a href="/face">纯享副驾屏</a>
@@ -793,11 +800,13 @@ DIRECTOR_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <h2>3. 类 Muse 安全门控个人助理（专利 1：高负荷挂起 -> 平稳播报 -> 挥手盲操授权）</h2>
+    <h2>3. 类 Muse 安全门控 × 云端无线 MCP & 多平台机器人账号（专利 1：高负荷挂起 -> 挥手授权真执行）</h2>
     <div class="btns">
-      <button class="primary" onclick="quick('帮我给老婆发个消息说前方堵车晚到20分钟')">💬 Muse: 代发消息 (支持真推手机)</button>
-      <button class="primary" onclick="quick('帮我在目的地附近订个湘菜馆两人位')">🍽️ Muse: 联动ETA订餐厅</button>
-      <button class="primary" onclick="quick('帮我点一杯冰美式外卖送到公司')">☕ Muse: 预约外卖到站送达</button>
+      <button class="primary" onclick="quick('帮我给老婆发个消息说前方堵车晚到20分钟')">💬 报平安发消息 (群机器人/微信)</button>
+      <button class="primary" onclick="quick('帮我写个待办：明天上午9点给客户发项目报价')">📝 写云端日程/待办 (MCP)</button>
+      <button class="primary" onclick="quick('快到家了帮我提前打开家里客厅空调')">🏠 车家互联开空调 (HA/MCP)</button>
+      <button class="primary" onclick="quick('帮我在目的地附近订个湘菜馆两人位')">🍽️ 联动ETA订餐厅</button>
+      <button class="primary" onclick="quick('帮我顺路自提点一杯冰美式')">☕ 顺路咖啡自提</button>
       <button class="ok" onclick="sensor('wave', {distance_mm:95})">✋ 模拟挥手盲操确认 (VL53L0X)</button>
       <button onclick="post('/api/v1/muse/cancel', {synthesize_audio:true})">✖ 取消待办事务</button>
     </div>
