@@ -404,6 +404,31 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         self.assertTrue(vol_res["ok"])
         self.assertEqual(vol_res["volume"], 75)
 
+        # 7. 验证 MPU6500 + KY-037 声振双模冲击(高优锁定) & 敲台面敲木鱼
+        impact_res = self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "event", "event": "sound_impact", "data": {"source": "ky037_mpu_fusion"}, "synthesize_audio": False},
+        )
+        self.assertEqual(impact_res["ui_state"]["state"], RobotState.ALERT.value)
+        self.assertEqual(impact_res["ui_state"]["tuanzi_state"], "obstacle")
+        self.assertEqual(self.esp_sim.get_simulator_state()["light_mode"], "alert_hazard")
+
+        # 高危声振警报期间 KY-037 敲台面不得覆盖警报
+        blocked_clap = self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "event", "event": "knock_clap", "data": {"source": "ky037"}, "synthesize_audio": False},
+        )
+        self.assertFalse(blocked_clap.get("triggered", True))
+
+        # 解除警报后，敲台面直接触发敲木鱼功德 +1
+        self._ui_post_json("/api/v1/hazard/clear", {})
+        clap_moku = self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "event", "event": "knock_clap", "data": {"source": "ky037"}, "synthesize_audio": False},
+        )
+        self.assertEqual(clap_moku["ui_state"]["tuanzi_state"], "moku")
+        self.assertGreaterEqual(clap_moku["ui_state"]["moku_count"], 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

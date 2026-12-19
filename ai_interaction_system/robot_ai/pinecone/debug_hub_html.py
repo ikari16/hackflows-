@@ -676,20 +676,22 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
 
         <div class="section">
           <div class="sec-hd">
-            <span class="sec-title">ESP32-S3 行车传感器与驾驶负荷门控模拟</span>
+            <span class="sec-title">ESP32-S3 行车传感器与声振双模模拟（MPU6500 / VL53L0X / KY-037）</span>
             <span class="sec-note mono" id="rollLabel">ROLL 0°</span>
           </div>
           <div class="sec-body">
             <div class="wrap">
-              <button class="danger sm" onclick="sensor('hard_brake',{accel_x:-0.88,roll:2},'急刹车')">模拟急刹车</button>
+              <button class="danger sm" onclick="sensor('hard_brake',{accel_x:-0.88,roll:2},'急刹车')">模拟急刹车 (MPU)</button>
+              <button class="danger sm" onclick="sensor('sound_impact',{source:'ky037_mpu_fusion'},'声振冲击')">声振双模冲击 (MPU+KY037)</button>
               <button class="amber sm" onclick="sensor('rough_bump',{roll:38,shake:true},'颠簸高负荷')">模拟剧烈颠簸</button>
+              <button class="amber sm" onclick="sensor('knock_clap',{source:'ky037'},'敲桌木鱼')">敲台面敲木鱼 (KY037)</button>
               <button class="sm" onclick="sensor('proximity',{distance_mm:260},'上车迎宾')">上车迎宾 (VL53L0X)</button>
               <button class="sm" onclick="quickText('查一下前面最近的加油站服务区')">查沿途加油站</button>
-              <button class="sm" onclick="doPost('/api/v1/parking/engine_off',{trigger:'console',synthesize_audio:false},'熄火防遗忘')">模拟熄火下车提醒</button>
+              <button class="sm" onclick="sensor('engine_off',{reason:'imu_engine_vibration_stop'},'IMU熄火识别')">IMU 怠速熄火识别</button>
             </div>
             <div>
               <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-                <span class="lbl" style="margin:0;">MPU6050 过弯侧倾角（≥16° 自动触发高负荷防打扰）</span>
+                <span class="lbl" style="margin:0;">MPU6050 / MPU6500 过弯侧倾角（≥16° 自动触发高负荷防打扰）</span>
                 <button class="sm ghost" onclick="sendRoll(0)">回正 0°</button>
               </div>
               <input type="range" id="rollRange" min="-35" max="35" value="0" oninput="sendRoll(this.value)" />

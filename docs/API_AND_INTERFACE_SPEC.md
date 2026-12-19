@@ -113,8 +113,14 @@
 {"v":2,"type":"event","event":"proximity","data":{"distance_mm":260}}
 {"v":2,"type":"event","event":"hard_brake","data":{"accel_x":-0.85,"roll":2.1}}
 {"v":2,"type":"event","event":"rough_bump","data":{"roll":38.0,"shake":true}}
-{"v":2,"type":"event","event":"engine_off","data":{"reason":"acc_power_drop"}}
+{"v":2,"type":"event","event":"sound_impact","data":{"source":"ky037_mpu_fusion"}}
+{"v":2,"type":"event","event":"knock_clap","data":{"source":"ky037"}}
+{"v":2,"type":"event","event":"engine_off","data":{"reason":"imu_engine_vibration_stop"}}
 ```
+- **新增 V2.2 硬件事件说明**：
+  - `sound_impact`（`MPU6500` 冲击 + `KY-037` 巨响在 600ms 内双模融合命中）：立刻触发最高优先级 `OBSTACLE` 红黄爆闪、留存前视抓拍并进入高负荷锁；
+  - `knock_clap`（`KY-037` 单独拍手/敲台面）：安全态下直接触发 `trigger_moku()`（功德 +1），活跃路障警报期间自动让位不覆盖；
+  - `engine_off`（支持 `acc_power_drop` 或 `MPU6500` 发动机怠速微震动归零 5 秒自动上报 `imu_engine_vibration_stop`）：自动播报下车防遗忘物品与待办清单。
 
 ---
 

@@ -153,6 +153,17 @@ def build_sensor_reflex(event_type: str, data: Optional[Dict] = None) -> Optiona
             source="reflex:rapid_accel",
         )
 
+    if event_type == "sound_impact":
+        return LLMIntentOutput(
+            reply="检测到异常撞击声与剧烈震动（声振双模融合）！已自动爆闪并留存前视画面，请立刻靠边检查安全！",
+            emotion=Emotion.OBSTACLE.value,
+            actions=["brake_brace"],
+            light={"mode": LightMode.ALERT_HAZARD.value, "color": "#FF2400", "brightness": 85, "period_ms": 180},
+            expect_followup=False,
+            save_snapshot=True,
+            source="reflex:sound_impact",
+        )
+
     if event_type in ("rough_bump", "imu_alert"):
         return LLMIntentOutput(
             reply="哎呀这段路好颠呀，我脑瓜子都晃晕啦，过减速带慢一点嘛！",

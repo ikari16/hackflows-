@@ -73,13 +73,16 @@
 - [ ] **Step 4（20 分钟）· 注册松果桌面一键启动图标（脱离电脑 SSH 依赖）**
   1. 按官方规范在 `/maixapp/apps/starcone_copilot/` 建桌面应用并刷新 `gen_app_info.py`，以后松果开机后直接在小屏桌面点「星果副驾」图标即启动，彻底摆脱命令行。
 
-### 阶段二 · 明天上午（ESP32-S3 到货即插即用，预计 1.5 小时）
+### 阶段二 · 明天上午（ESP32-S3 + MPU6500 + KY-037 到货即插即用，预计 1.5 小时）
 
-- [ ] **Step 5（45 分钟）· 与成员3 `北辰浅港` 串口首联**
-  1. 烧录 `firmware_reference/esp32s3_protocol_demo.ino`，USB/UART 接松果，把 `run_tuanzi_on_board.sh` 中 `--esp32 simulator` 改为 `--esp32 serial --serial-port /dev/ttyUSB0`（或实际串口）。
-  2. 逐项验收：`WS2812` 红黄路障爆闪 → `MPU6050` 倾斜进高负荷暂缓 Muse → `VL53L0X` 挥手免视授权发真消息 → 触摸摸头。
+- [ ] **Step 5（45 分钟）· 与成员3 `北辰浅港` 串口首联（已预置 V2.2 通用固件）**
+  1. 直接烧录已打通全部硬件的 [esp32s3_protocol_demo.ino](../ai_interaction_system/firmware_reference/esp32s3_protocol_demo.ino)：
+     - **P0 必接**：`WS2812`（GPIO 6）+ `触摸`（GPIO 7）+ `MPU6050 / MPU6500(MPU6560)`（原生 I2C 8/9，自动识别 `0x68/0x70`，无需第三方库，内置「发动机微震动归零自动报熄火」）+ `VL53L0X`（共用 I2C 8/9，挥手授权/上车迎宾）；
+     - **P2 选配**：`KY-037`（DO=GPIO 10，电位器拧高阈值；与 IMU 同震触发 `sound_impact` 声振双模碰撞预警，单独敲台面触发 `knock_clap` 敲木鱼；展厅若太吵直接注释 `#define ENABLE_KY037` 即可）。
+  2. 将松果 `run_tuanzi_on_board.sh` 中 `--esp32 simulator` 改为 `--esp32 serial --serial-port /dev/ttyUSB0`。
+  3. 逐项验收：`WS2812` 红黄路障爆闪 → `MPU6500` 倾斜进高负荷暂缓 Muse + 静置熄火自动报清单 → `VL53L0X` 挥手免视授权发真消息 → 触摸摸头 →（可选）`KY-037` 敲台面敲木鱼 & 声振碰撞。
 - [ ] **Step 6（30 分钟）· 与成员2 `晴天` 整机装壳与供电稳定性测试**
-  1. 确认后置摄像头开孔无遮挡、正面麦克风孔与扬声器孔不闷声、5V 供电满载不掉压重启。
+  1. 确认背面后置镜头开孔无遮挡、正面双麦/喇叭不闷声、顶部触摸与前面 VL53L0X 窗口无遮挡、5V/2A 供电满载不掉压重启。
 
 ### 阶段三 · 明天下午（路演排练与双保险保底，预计 1 小时）
 

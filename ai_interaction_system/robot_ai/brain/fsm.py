@@ -157,6 +157,8 @@ class InteractionOrchestrator:
             "rapid_accel": float(s_cfg.get("imu_cooldown_sec", 4.5)),
             "rough_bump": float(s_cfg.get("imu_cooldown_sec", 4.5)),
             "imu_alert": float(s_cfg.get("imu_cooldown_sec", 4.5)),
+            "sound_impact": 4.0,
+            "knock_clap": 0.45,
             "engine_off": 5.0,
         }
         self._last_reflex_ts: Dict[str, float] = {}
@@ -362,7 +364,7 @@ class InteractionOrchestrator:
         if intent.source == "fast_rule:sleep":
             target_state = RobotState.SLEEP
         elif (
-            intent.source in ("reflex:hard_brake", "demo:brake_alert")
+            intent.source in ("reflex:hard_brake", "reflex:sound_impact", "demo:brake_alert")
             or (intent.source.startswith("hazard:") and intent.source != "hazard:clear")
         ):
             target_state = RobotState.ALERT
@@ -1000,7 +1002,29 @@ class InteractionOrchestrator:
         if msg_type == "event":
             ev = str(msg.get("event", "")).strip().lower()
             if ev == "engine_off":
-                return self.handle_engine_off(trigger="esp32_sensor", synthesize_audio=synthesize_audio)
+                reason = str(data.get("reason", "esp32_sensor"))
+                return self.handle_engine_off(trigger=reason, synthesize_audio=synthesize_audio)
+            if ev == "knock_clap":
+                # KY-037 敲台面/拍手触发敲木鱼，但严守 OBSTACLE 最高优先级不得被覆盖
+                if self.active_hazard is not None:
+                    return None
+                now_m = time.monotonic()
+                if now_m - self._last_reflex_ts.get("knock_clap", 0.0) < self.cooldowns.get("knock_clap", 0.45):
+                    return None
+                self._last_reflex_ts["knock_clap"] = now_m
+                return self.trigger_moku(synthesize_audio=synthesize_audio)
+            if ev == "sound_impact":
+                with self._lock:
+                    self.moku_mode_active = False
+                    self._moku_expire_at = 0.0
+                    self.active_hazard = {
+                        "hazard": "sound_impact",
+                        "label_zh": "声振异常冲击",
+                        "severity": "critical",
+                    }
+                    self._hazard_clear_at = time.monotonic() + 12.0
+                    self.muse.update_driving_load(hazard_active=True, shake=True)
+                return self._trigger_reflex("sound_impact", data, synthesize_audio=synthesize_audio)
             with self._lock:
                 if ev in ("proximity", "wave") and "distance_mm" in data:
                     self.sensor.distance_mm = int(data["distance_mm"])
@@ -1080,6 +1104,7 @@ class InteractionOrchestrator:
             "rapid_accel": "[MPU6050 急加速推背]",
             "rough_bump": "[MPU6050 路面颠簸]",
             "imu_alert": "[MPU6050 剧烈摇晃]",
+            "sound_impact": "[MPU6500+KY037 声振双模冲击]",
         }
         return self._dispatch_intent(
             reflex_intent,
