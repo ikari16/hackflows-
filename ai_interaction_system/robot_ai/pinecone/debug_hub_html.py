@@ -876,6 +876,20 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
 
                 <div class="bridge-box" style="gap:6px;">
                   <div class="bridge-title">
+                    <span>远距路障识别引擎（单机离线优先）</span>
+                    <span class="mono" style="font-size:11px;color:var(--ok);" id="vehEdgeBadge">MobileNetV2</span>
+                  </div>
+                  <select id="vehHazardModeSel" onchange="saveHazardEngineMode(this.value)">
+                    <option value="local_first">松果本机离线优先（MobileNetV2 · ~300ms）</option>
+                    <option value="local_only">纯本机离线模式（断网/无超算）</option>
+                    <option value="hybrid">双引擎协同（本机快筛 + 云端复核）</option>
+                    <option value="vlm_first">联网 VLM 大模型优先（GX10 / 云端）</option>
+                  </select>
+                  <div class="mono" style="font-size:11px;color:var(--text-3);" id="vehEdgeStats">加载模型状态中...</div>
+                </div>
+
+                <div class="bridge-box" style="gap:6px;">
+                  <div class="bridge-title">
                     <span>最新视觉识别结论</span>
                     <span class="mono" style="font-size:11px;color:var(--text-3);" id="vehCamTime">--:--:--</span>
                   </div>
@@ -960,22 +974,28 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
 
         <div class="section">
           <div class="sec-hd">
-            <span class="sec-title">ESP32-S3 行车传感器与声振双模模拟（MPU6500 / VL53L0X / KY-037）</span>
+            <span class="sec-title">松果原生硬件传感器遥测（零外接 ESP32 · LSM6DSOW 六轴 IMU + cw2015 电量 + 板载警示灯）</span>
             <span class="sec-note mono" id="rollLabel">ROLL 0°</span>
           </div>
           <div class="sec-body">
+            <div class="bridge-box" style="padding:10px 12px;">
+              <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;">
+                <span class="mono" id="nativeImuTxt" style="color:var(--text);">姿态：ROLL 0.0° · PITCH 0.0° · ACC (0.00, 0.00, 1.00g)</span>
+                <span class="mono" id="nativeBatTxt" style="color:var(--ok);">电量：-- V</span>
+              </div>
+            </div>
             <div class="wrap">
-              <button class="danger sm" onclick="sensor('hard_brake',{accel_x:-0.88,roll:2},'急刹车')">模拟急刹车 (MPU)</button>
-              <button class="danger sm" onclick="sensor('sound_impact',{source:'ky037_mpu_fusion'},'声振冲击')">声振双模冲击 (MPU+KY037)</button>
+              <button class="danger sm" onclick="sensor('hard_brake',{accel_x:-0.88,roll:2},'急刹车')">模拟急刹车 (锁录像)</button>
+              <button class="danger sm" onclick="sensor('sound_impact',{source:'ky037_mpu_fusion'},'声振冲击')">声振冲击预警</button>
               <button class="amber sm" onclick="sensor('rough_bump',{roll:38,shake:true},'颠簸高负荷')">模拟剧烈颠簸</button>
-              <button class="amber sm" onclick="sensor('knock_clap',{source:'ky037'},'敲桌木鱼')">敲台面敲木鱼 (KY037)</button>
-              <button class="sm" onclick="sensor('proximity',{distance_mm:260},'上车迎宾')">上车迎宾 (VL53L0X)</button>
+              <button class="amber sm" onclick="sensor('knock_clap',{source:'ky037'},'敲台面木鱼')">敲木鱼解压</button>
+              <button class="sm" onclick="sensor('proximity',{distance_mm:260},'上车迎宾')">上车迎宾</button>
               <button class="sm" onclick="quickText('查一下前面最近的加油站服务区')">查沿途加油站</button>
-              <button class="sm" onclick="sensor('engine_off',{reason:'imu_engine_vibration_stop'},'IMU熄火识别')">IMU 怠速熄火识别</button>
+              <button class="sm" onclick="sensor('engine_off',{reason:'imu_engine_vibration_stop'},'IMU熄火识别')">IMU/断电熄火识别</button>
             </div>
             <div>
               <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-                <span class="lbl" style="margin:0;">MPU6050 / MPU6500 过弯侧倾角（≥16° 自动触发高负荷防打扰）</span>
+                <span class="lbl" style="margin:0;">过弯侧倾角模拟（≥16° 自动触发高负荷暂缓打扰）</span>
                 <button class="sm ghost" onclick="sendRoll(0)">回正 0°</button>
               </div>
               <input type="range" id="rollRange" min="-35" max="35" value="0" oninput="sendRoll(this.value)" />
@@ -997,6 +1017,20 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
             </div>
             <div class="set-ctrl" style="min-width:230px;">
               <select id="providerSel" onchange="saveQuickProvider()"></select>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">远距路障识别引擎（默认松果本机离线 MobileNetV2）</span>
+              <span class="set-d">脱离超算与外网时 ~300ms 独立预警；联网可切换双引擎协同或 VLM 大模型</span>
+            </div>
+            <div class="set-ctrl" style="min-width:230px;">
+              <select id="sysHazardModeSel" onchange="saveHazardEngineMode(this.value)">
+                <option value="local_first">松果本机离线优先</option>
+                <option value="local_only">纯本机离线模式</option>
+                <option value="hybrid">双引擎协同</option>
+                <option value="vlm_first">联网 VLM 优先</option>
+              </select>
             </div>
           </div>
           <div class="set-row">
@@ -1661,6 +1695,9 @@ async function loadSettingsOnce() {
     if (s.active_provider === "offline") off.selected = true;
     sel.appendChild(off);
     document.getElementById("hookInput").value = s.muse_agent?.webhook_url || "";
+    if (s.hazard_vision) {
+      renderHazardVisionMeta(s.hazard_vision);
+    }
   } catch (e) {}
   try {
     const v = await (await fetch("/api/v1/hardware/volume")).json();
@@ -1670,6 +1707,30 @@ async function loadSettingsOnce() {
       document.getElementById("tmVol").textContent = v.volume + "%";
     }
   } catch (e) {}
+}
+
+function renderHazardVisionMeta(hv) {
+  if (!hv) return;
+  const mode = hv.engine_mode || "local_first";
+  const s1 = document.getElementById("vehHazardModeSel");
+  const s2 = document.getElementById("sysHazardModeSel");
+  if (s1) s1.value = mode;
+  if (s2) s2.value = mode;
+  const lm = hv.local_model || {};
+  const badge = document.getElementById("vehEdgeBadge");
+  const stats = document.getElementById("vehEdgeStats");
+  if (lm.installed) {
+    if (badge) { badge.textContent = `${lm.arch || "MobileNetV2"} · ${lm.size_mb || 0}MB`; badge.style.color = "var(--ok)"; }
+    if (stats) stats.textContent = `离线就绪 · 7类 ${(Number(lm.accuracy_7class||0)*100).toFixed(1)}% · 召回 ${(Number(lm.danger_recall||0)*100).toFixed(1)}% · 误报 ${(Number(lm.false_alarm_rate||0)*100).toFixed(1)}%`;
+  } else {
+    if (badge) { badge.textContent = "未检测到本机模型"; badge.style.color = "var(--amber)"; }
+    if (stats) stats.textContent = "请运行 scripts/install_edge_hazard_to_pineacam.sh 刷入";
+  }
+}
+
+async function saveHazardEngineMode(mode) {
+  const res = await doPost("/api/v1/settings", {hazard_vision: {engine_mode: mode}}, "路障引擎");
+  if (res && res.hazard_vision) renderHazardVisionMeta(res.hazard_vision);
 }
 
 async function saveQuickProvider() {
@@ -1775,6 +1836,18 @@ async function refreshState() {
     const high = ui.driving_load === "high";
     document.getElementById("tmLoad").textContent = high ? "高负荷" : "平稳";
     document.getElementById("kpiLoad").textContent = high ? "高负荷 · 暂停打扰" : "低负荷 · 安全";
+
+    const sen = data.sensor || {};
+    const imuEl = document.getElementById("nativeImuTxt");
+    const batEl = document.getElementById("nativeBatTxt");
+    const rl = document.getElementById("rollLabel");
+    if (imuEl && sen.roll_deg !== undefined) {
+      imuEl.textContent = `姿态：ROLL ${Number(sen.roll_deg||0).toFixed(1)}° · PITCH ${Number(sen.pitch_deg||0).toFixed(1)}° · ACC (${Number(sen.accel_x_g||0).toFixed(2)}, ${Number(sen.accel_y_g||0).toFixed(2)}, ${Number(sen.accel_z_g||1).toFixed(2)}g)`;
+    }
+    if (rl && sen.roll_deg !== undefined) rl.textContent = `ROLL ${Number(sen.roll_deg||0).toFixed(1)}°`;
+    if (batEl && sen.vbat !== undefined) {
+      batEl.textContent = `供电/电池：${Number(sen.vbat||0).toFixed(2)} V`;
+    }
 
     if (ui.subtitle_ai) document.getElementById("monSub").textContent = ui.subtitle_ai;
 

@@ -1,48 +1,48 @@
-# 星果 StarCone · 系统架构与硬件通信协议规范 (V2.1 无云台真机版)
+# 星果 StarCone · 系统架构与硬件通信协议规范 (V3.0 单机一体原生版)
 
-> 本文档为五人团队共同遵守的系统架构规范与硬件协议标准（Protocol `v=2`）。完整 24+ HTTP 接口与外部联调细节请同步参阅 [API_AND_INTERFACE_SPEC.md](./API_AND_INTERFACE_SPEC.md)。
+> **V3.0 重大演进**：现已支持 **「单台松果 CAM 原生硬件一体独立运行（`--esp32 native`）」**——直接接管松果机身自带的 **ST LSM6DSOW 六轴 IMU**、**cw2015 电池计** 与 **板载警示灯**，并内嵌 **`8.49MB MobileNetV2` 离线远距路障识别模型**（`~302ms/帧`，彻底不依赖外接 ESP32、不依赖 GX10 超算、断网也能预警）。历史 ESP32-S3 JSON Lines V2 协议仍完整保留供可选扩展。
 
 ---
 
-## 1. 系统整体拓扑（松果 CAM 真机落地形态）
+## 1. 系统整体拓扑（V3.0 单机一体真机落地形态）
 
 ```mermaid
 flowchart LR
-    subgraph CAR["车内独立本体 (松果 CAM + ESP32-S3，零改装插电即用)"]
+    subgraph CAR["车内独立本体 (单台松果 CAM，零外接开发板 / 零改装插电即用)"]
         direction TB
-        subgraph PC["松果 CAM (MaixCAM2 / AX630C · 447MB RAM)"]
-            UI24["2.4寸原生触摸屏 (pineacam_face_display.py)\n纯黑极简主屏(2行HUD+控制键) + 二级控制台"]
-            KWS["NPU 离线唤醒子进程 (starcone_kws_worker.py)\nam_3332_192_int8.mud (7.2MB) · 默认「团子」"]
-            VM["语音独占调度中心 (starcone_voice_manager.py)\nNPU唤醒 <-> O5 Harness --headless --mode audio"]
-            O5["O5 Harness 1.1.12 (MiniCPM-o 5 实时语音 + 8工具)"]
-            GW["StarCone 核心网关 (:8080) + 6页同源 Web UI (:8090)\nFSM / 路障ROI / Muse门控 / 下车清单 / 导航 / 唤醒词管理"]
-            REAR["背面固定后置摄像头 (朝前挡风玻璃)"]
-            KWS <--> VM
-            O5 <--> VM
+        subgraph PC["松果 CAM (MaixCAM2 / AX630C)"]
+            UI24["2.4寸原生触摸屏 (pineacam_face_display.py)\n极简主屏 + 二级哑光控制台"]
+            KWS["NPU 离线唤醒 (starcone_kws_worker.py)\nam_3332_192_int8.mud · 默认「团子」"]
+            O5["O5 Harness 1.1.12 (MiniCPM-o 5 + 8工具)"]
+            EDGE["端侧离线路障模型 (MobileNetV2 · 8.49MB)\n~302ms · 7类 88.6% · 危险召回 93.0%"]
+            SEN["松果原生硬件驱动 (pinecam_sensors.py)\nLSM6DSOW 六轴IMU + cw2015 电量 + 板载警示灯"]
+            CAM["后置摄像头 (starcone_cam_streamer.py)\n15.6fps MJPEG 实时流 + 12fps 循环录影记录仪"]
+            GW["StarCone 核心网关 (:8080) + 7页同源 Web UI (:8090)\nFSM / MCP智能大脑 / 高德导航 / 飞书机器人 / 天气 / 定时器"]
+            KWS <--> O5
             O5 -- "8 Custom HTTP Tools" --> GW
             UI24 <--> GW
-            REAR --> GW
+            SEN -- "10Hz 遥测/急刹/熄火" --> GW
+            CAM --> EDGE --> GW
         end
-        subgraph ESP["ESP32-S3 (车身小脑与传感 · 成员3 北辰浅港)"]
-            PROTO["JSON Lines V2 协议 (UART 115200 8N1)"]
-            LED["WS2812 氛围与警示灯环 (alert_brake / alert_hazard)"]
-            SENS["MPU6050(急刹/倾角/颠簸) + VL53L0X(迎宾/挥手) + 触摸 + ACC熄火"]
-            PROTO --> LED
-            SENS --> PROTO
-        end
-        GW <== "UART 串口 115200 / 模拟器" ==> PROTO
     end
 
-    subgraph PHONE["手机 / 电脑伴侣端 (同局域网零跨域)"]
-        WEB["哑光控制台 /debug & 四皮肤大屏 /tuanzi"]
-        BRIDGE["Muse 手机执行桥: Bark / 飞书 / 企微 / MacroDroid / SMS·高德·美团 DeepLink"]
+    subgraph PHONE["手机 / 电脑伴侣端 (USB 10.33.59.1 / Wi-Fi 192.168.43.23 零跨域)"]
+        WEB["专业控制台 /debug · 车主页 /app · 设置页 /settings · 四皮肤大屏 /tuanzi"]
     end
 
-    subgraph CLOUD["多模型商与外部服务 (/settings 热切换)"]
-        M0["第一优先: 松果内置 / MAP (MiniCPM-o 5 & MiniCPM-V-4.7-35B)"]
-        M1["可选云端 API: 通义 / DeepSeek / 豆包 / 智谱 / 自定义"]
-        M2["可选华硕 GX10 私有超算 (不在车上): 私有大脑 + 手账复盘 + LoRA 微调"]
-        NAV["高德地图 Web API (路线 ETA / 沿途服务区加油站)"]
+    subgraph CLOUD["真实云端生态 (已实测打通)"]
+        AMAP["高德官方 MCP (15工具) + 高德 Web 实时导航 (amap_live)"]
+        FS["飞书官方企业应用机器人 (feishu_app · 自动续期) + 10平台通道"]
+        WX["Open-Meteo 免 Key 实时天气 + 可选多模型商 API"]
+        GX10["华硕 GX10 超算 (仅作研发端离线训练工作站，不上车)"]
+    end
+
+    GW <--> WEB
+    GW <--> AMAP
+    GW <--> FS
+    GW <--> WX
+    GX10 -. "蒸馏/训练产出 hazard_edge_v1.onnx" .-> EDGE
+```
     end
 
     WEB <--> GW

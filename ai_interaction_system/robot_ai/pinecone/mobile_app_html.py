@@ -208,6 +208,7 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
           <span class="hero-name" id="heroName">团子 · 待机</span>
         </div>
         <div class="hero-sub" id="heroSub">喊「团子」唤醒语音，或直接点击下方一键场景模式。</div>
+        <div class="sub mono" id="heroHwLine" style="margin-top:4px;font-size:11px;">单机一体 · 离线 MobileNetV2 就绪</div>
       </div>
     </div>
     <div class="g2">
@@ -597,6 +598,14 @@ async function refresh() {
     document.getElementById("heroAvatar").src = `/assets/skins/${skin}/${mapFile[tst] || "idle"}.png`;
     document.getElementById("heroName").textContent = `${SKIN_ZH[skin] || skin} · ${STATE_ZH[tst] || tst}`;
     document.getElementById("heroSub").textContent = ui.subtitle_ai || "星果在线待命中";
+
+    const sen = data.sensor || {};
+    const hwEl = document.getElementById("heroHwLine");
+    if (hwEl) {
+      const r = sen.roll_deg !== undefined ? Number(sen.roll_deg).toFixed(1) : "0.0";
+      const vb = sen.vbat !== undefined ? Number(sen.vbat).toFixed(2) : "--";
+      hwEl.textContent = `原生IMU ${r}° · 电量 ${vb}V · 离线 MobileNetV2`;
+    }
 
     curWakeStatus = rt.wake_status || "standby";
     const dot = document.getElementById("wakeDot");
