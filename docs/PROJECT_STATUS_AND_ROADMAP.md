@@ -63,10 +63,11 @@
 - [ ] **Step 1（15 分钟）· 打通真导航 + 真手机 Muse 推送**
   1. 在 [高德开放平台](https://lbs.amap.com/) 申请免费「Web 服务 Key」，填入 `/debug → Muse 手机联动 → 高德地图 Web Key` 保存，实测语音/文本「导航去西湖」「查附近加油站」拿到真实公里数与真实服务区名称。
   2. 在自己手机上装 **Bark**（iOS）或拉一个 **飞书/企微群机器人**（或安卓装 **MacroDroid**），把 Webhook 填入 `/debug → Muse 手机联动`，实测一次「起草发消息 → 点松果头像授权 → 手机真响铃弹窗」。
-- [ ] **Step 2（40 分钟）· 打通「真实后置镜头远距路障预警触发机制」**
-  1. 利用 `starcone_voice_manager` 待机不占摄像头的优势，把后置镜头真实抓拍接入 `hazard_detector.py`（严格遵守松果 `cam.close()` 防 `AX_POOL` 崩溃规范）+ 配置好 MAP API Key 调用 `MiniCPM-V-4.7-35B-A3B`。
-  2. 提供 **3 种真实触发方式**：① 语音说「团子，看看前面有没有危险」主动拍前路；② 2.4 寸屏 / `/debug` 点「真镜头实拍扫描」；③ 可选开启「前路定时巡检（每 6 秒拍 1 帧分析，发现滑坡/倒树立刻拉响红黄爆闪与短语音预警）」。
-  3. 用手机找两张山体滑坡和路面倒树的照片对准松果后置镜头，跑通 **100% 真实视觉触发预警**！
+- [ ] **Step 2（40 分钟 + GX10 微调）· 华硕 GX10 远距路障专项微调 & 打通后置镜头真实触发机制**
+  1. **华硕 GX10 模型微调**（详流程见 [`GX10_HAZARD_FINETUNE_GUIDE.md`](../ai_interaction_system/training/GX10_HAZARD_FINETUNE_GUIDE.md)）：
+     - 将 GX10 连到 Mac，收集并标注 6 类远距非标路障图片（山体滑坡、横倒树木、落石、深积水、临时施工、动物穿行）+ 正常道路负样本；
+     - 运行 `prepare_hazard_dataset.py` 做远景道路 ROI 预处理，在 GX10 上使用 LLaMA-Factory 对 `MiniCPM-V` 做 LoRA 专项微调并部署为 OpenAI 兼容服务（`/settings` 切至 `gx10_private` 即零改代码生效；进阶可同步导出松果 AX630C NPU 本地 `YOLO11n` `.axmodel` 快筛）。
+  2. **松果后置镜头真实触发接入**：利用 `starcone_voice_manager` 待机不占摄像头的优势，把后置镜头真实抓拍接入 `hazard_detector.py`（严格遵守 `cam.close()` 防 `AX_POOL` 重启），提供 **① 语音「团子，看看前面有没有危险」② 2.4 寸屏 / `/debug` 手动「真镜头扫描」③ 可选每 6 秒低频自动前路巡检** 三种触发方式；用滑坡/倒树实拍图对准后置镜头跑通 **100% 真实视觉报警**！
 - [ ] **Step 3（25 分钟）· 实机语音唤醒与 5 大指令真声回归调优**
   1. 实机喊 10 次「团子 / 你好团子」，查看 `/tmp/voice_manager.log` 里 NPU 实际得分，把默认 `threshold` 锁定在最舒服的甜点值。
   2. 唤醒后实口测 5 条核心指令（换灭霸、敲木鱼、记后备箱物品、查加油站、Muse 发消息），微调 `O5_COPILOT_TASK_PROMPT` 保证一次命中。
