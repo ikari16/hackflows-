@@ -1,14 +1,16 @@
-"""【松果 CAM 2.4 寸全功能中文触屏控制台 + 自定义语音唤醒词交互屏 (640x480)】
-配合 `start_car_node.py --harness-companion` + `starcone_voice_manager.py`（板端 NPU 离线唤醒词「团子」<-> O5 实时语音调度）运行：
-  1. 主界面（表情副驾屏）：
-     - 中央 380x380 渲染成员5四套皮肤（团子/紫金灭霸/抽象奶蛙/永雏塔菲）+ 重力微偏移 + 敲木鱼弹跳 + 底部实时中文状态栏；
-     - 左上动态唤醒键：待机时显示「喊『团子』 / 点此也可说」（随你的自定义主唤醒词实时变化！）；唤醒后显示「已唤醒/聆听中 + 倒计时」；
-     - 左中【敲木鱼 / 退出木鱼】、左下【换皮肤】；
-     - 右上【控制台】、右中【音量+ / 音量-（实时改硬件 DAC 增益，零重启秒生效）】、右下【路障预警 / 解除】。
-  2. 全功能中文触屏控制台（3 大页签，手指直接调节全部能力）：
-     - 页签 1【唤醒与音量】：扬声器实时音量条(0-100%)、3 种语音触发模式（喊词唤醒/点按对讲/常开对话）、6 个常用中文唤醒词一键勾选热重载 + 唤醒灵敏度 3 档调节（手机 :8090/settings 可自由输入任意自定义中文词）；
-     - 页签 2【车载功能】：山体滑坡预警、路面倒树预警、熄火下车清单、Muse 发消息、导航加油站、防困醒醒、4 色氛围灯；
-     - 页签 3【皮肤系统】：四皮肤直选卡片、敲木鱼/复原/清警报、本机 IP、一键重连语音、双击退出回松果原厂桌面。
+"""【松果 CAM 2.4 寸极简座舱主屏 + 二级哑光工业控制台 (640x480)】
+设计原则（告别生硬堆叠按钮，对齐量产车载硬件审美）：
+  1. 一级主界面（纯净驾驶舱）：
+     - 全黑 OLED 沉浸画布（与硬件边框无痕融合），正中央纯净呈现成员5四套表情（368x368，无任何两侧拥挤按钮）；
+     - 左上仅保留极简呼吸状态小圆点 + 短标签（如 `● 喊「团子」`，轻点亦可快捷唤醒）；
+     - 右上仅保留 1 枚克制的哑光入口胶囊 `控制`（带极简三道杠图标），点击展开二级控制窗口；
+     - 底部由 1px 精密分割线引出干净的两行实时数据 HUD：
+         第 1 行：核心实时遥测（形象 · 状态 · 音量 · 驾驶负荷 / 木鱼功德）
+         第 2 行：最新实时提示语 / AI 副驾回复
+     - 直接轻点屏幕中央表情即可互动（摸头害羞 / 木鱼连敲 / Muse 一键授权）。
+  2. 二级控制窗口（点右上 `控制` 进入）：
+     - 哑光黑曜石底色 (#0C0E12) + 扁平钛灰卡片 (#15181E) + 1px 精灰描边 + 纯白选中高对比（零廉价霓虹）；
+     - 顶部下划线 3 页签：`语音音量`（实时音量条/模式/唤醒词/灵敏度）、`车载功能`（路障/Muse/熄火/导航/防困/氛围灯）、`形象系统`（四皮肤/木鱼/复原/重启/退出）。
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -31,32 +33,25 @@ if str(ROOT_DIR) not in sys.path:
 from robot_ai.net_utils import urlopen_smart
 
 SKINS_DIR = ROOT_DIR / "assets" / "skins"
-SKIN_ORDER = ("tuanzi", "thanos", "naiwa", "taffy")
 SKIN_NAMES_ZH: Dict[str, str] = {
     "tuanzi": "团子",
     "thanos": "紫金灭霸",
     "naiwa": "抽象奶蛙",
     "taffy": "永雏塔菲",
 }
-SKIN_SHORT_ZH: Dict[str, str] = {
-    "tuanzi": "团子",
-    "thanos": "灭霸",
-    "naiwa": "奶蛙",
-    "taffy": "塔菲",
-}
-SKIN_ACCENTS: Dict[str, Tuple[int, int, int]] = {
-    "tuanzi": (0, 210, 255),
-    "thanos": (185, 95, 255),
-    "naiwa": (255, 212, 0),
-    "taffy": (255, 118, 188),
+SKIN_ACCENT_BAR: Dict[str, Tuple[int, int, int]] = {
+    "tuanzi": (110, 200, 235),
+    "thanos": (165, 115, 225),
+    "naiwa": (235, 195, 70),
+    "taffy": (235, 130, 180),
 }
 STATE_ZH: Dict[str, str] = {
     "idle": "待机",
     "happy": "开心",
     "shy": "害羞",
     "moku": "敲木鱼",
-    "obstacle": "路障警报",
-    "drowsy": "防困提醒",
+    "obstacle": "高危警报",
+    "drowsy": "防困醒醒",
     "thinking": "思考中",
     "listening": "聆听中",
     "speaking": "播报中",
@@ -73,6 +68,22 @@ FONT_CANDIDATES = (
 )
 
 TOUCH_WAKE_PRESETS = ("团子", "你好团子", "星果", "紫金灭霸", "永雏塔菲", "抽象奶蛙")
+
+# 哑光工业级色板（Polestar / Linear / Apple Pro 风格）
+C_BLACK = (0, 0, 0)
+C_BG = (12, 14, 18)
+C_CARD = (21, 24, 30)
+C_CARD_2 = (29, 34, 42)
+C_LINE = (38, 43, 52)
+C_LINE_HI = (58, 66, 80)
+C_TEXT = (242, 245, 248)
+C_TEXT_2 = (162, 171, 186)
+C_MUTED = (102, 112, 128)
+C_WHITE = (244, 246, 250)
+C_DARK = (11, 13, 16)
+C_OK = (46, 204, 113)
+C_AMBER = (232, 152, 54)
+C_RED = (230, 74, 78)
 
 _running = True
 _exit_to_launcher = False
@@ -132,41 +143,8 @@ def _post_json_async(
     threading.Thread(target=_worker, daemon=True).start()
 
 
-class _SpeakerVolumeController:
-    """只负责扬声器硬件音量（TX DAC GAIN），绝不碰麦克风，与 starcone_voice_manager 零冲突."""
-
-    def __init__(self, initial_pct: int = 80) -> None:
-        self.volume_pct: int = max(0, min(100, initial_pct))
-
-    def set_volume(self, pct: int) -> int:
-        pct = max(0, min(100, int(pct)))
-        self.volume_pct = pct
-        tx_dig = int(round(pct * 0.42))
-
-        def _worker() -> None:
-            for args in (
-                ["DAC MUTE", "on" if pct <= 0 else "off"],
-                ["TX LEFT ANA GAIN", "49"],
-                ["TX RIGHT ANA GAIN", "49"],
-                ["TX LEFT DIG GAIN", str(tx_dig)],
-                ["TX RIGHT DIG GAIN", str(tx_dig)],
-            ):
-                try:
-                    subprocess.run(
-                        ["amixer", "-c", "0", "sset", *args],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
-                    )
-                except Exception:
-                    pass
-
-        threading.Thread(target=_worker, daemon=True).start()
-        return pct
-
-
 class _StatePoller:
-    """后台 4Hz 拉取 StarCone 全局状态（表情 + 唤醒词配置 + 实时唤醒状态），绝不阻塞触摸循环."""
+    """后台 4Hz 同步 StarCone 状态、唤醒词与硬件扬声器音量，绝不阻塞 20fps 渲染."""
 
     def __init__(self, api_base: str) -> None:
         self.api_base = api_base
@@ -175,8 +153,9 @@ class _StatePoller:
             "state": "IDLE",
             "active_skin": "tuanzi",
             "tuanzi_state": "idle",
-            "subtitle_ai": "喊「团子」唤醒语音，或点右上角「控制台」调节各项功能",
+            "subtitle_ai": "喊「团子」唤醒语音，轻点头像互动，点右上「控制」调节",
             "imu_physics": {"eye_x": 0.0, "eye_y": 0.0},
+            "driving_load": "low",
             "active_hazard": None,
             "pending_muse": None,
             "moku_count": 0,
@@ -185,7 +164,6 @@ class _StatePoller:
             "mode": "wake_word",
             "words": ["团子", "小团子", "你好团子"],
             "threshold": 0.30,
-            "mic_sens": "mid",
             "runtime": {
                 "wake_status": "standby",
                 "kws_ready": False,
@@ -193,11 +171,14 @@ class _StatePoller:
                 "last_triggered_word": "",
             },
         }
+        self.volume_pct: int = 80
         self._optimistic_until: float = 0.0
+        self._vol_hold_until: float = 0.0
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
     def _loop(self) -> None:
+        tick = 0
         while _running:
             try:
                 with urlopen_smart(f"{self.api_base}/api/v1/state", timeout=0.8) as resp:
@@ -219,6 +200,18 @@ class _StatePoller:
                                     self.ui_state["moku_count"] = int(ui["moku_count"])
             except Exception:
                 pass
+
+            # 每 1 秒同步一次网页/API 调整后的音量，保证双端一致
+            tick += 1
+            if tick % 4 == 0:
+                try:
+                    with urlopen_smart(f"{self.api_base}/api/v1/hardware/volume", timeout=0.6) as vr:
+                        vd = json.loads(vr.read().decode("utf-8"))
+                        if vd.get("ok") and time.monotonic() >= self._vol_hold_until:
+                            with self._lock:
+                                self.volume_pct = int(vd.get("volume", self.volume_pct))
+                except Exception:
+                    pass
             time.sleep(0.25)
 
     def patch_optimistic(self, hold_sec: float = 0.65, **updates: object) -> None:
@@ -231,9 +224,17 @@ class _StatePoller:
             with self._lock:
                 self.wake_state = data
 
-    def get(self) -> Tuple[dict, dict]:
+    def set_volume_local(self, pct: int) -> int:
+        val = max(0, min(100, int(pct)))
         with self._lock:
-            return dict(self.ui_state), dict(self.wake_state)
+            self.volume_pct = val
+            self._vol_hold_until = time.monotonic() + 1.5
+        _post_json_async(self.api_base, "/api/v1/hardware/volume", {"volume": val})
+        return val
+
+    def get(self) -> Tuple[dict, dict, int]:
+        with self._lock:
+            return dict(self.ui_state), dict(self.wake_state), int(self.volume_pct)
 
 
 def _in_rect(x: int, y: int, rect: Tuple[int, int, int, int]) -> bool:
@@ -241,56 +242,61 @@ def _in_rect(x: int, y: int, rect: Tuple[int, int, int, int]) -> bool:
     return rx <= x <= (rx + rw) and ry <= y <= (ry + rh)
 
 
+def _rgb(image_mod, c: Tuple[int, int, int]):
+    return image_mod.Color.from_rgb(c[0], c[1], c[2])
+
+
 def _draw_centered(
     canvas,
     image_mod,
     rect: Tuple[int, int, int, int],
     text: str,
-    rgb: Tuple[int, int, int],
-    scale: float = 1.0,
+    color: Tuple[int, int, int],
+    scale: float = 0.88,
     y_offset: int = 0,
 ) -> None:
     rx, ry, rw, rh = rect
     sz = image_mod.string_size(text, scale=scale)
-    tw, th = sz.width(), sz.height()
-    tx = rx + max(4, (rw - tw) // 2)
-    ty = ry + max(2, (rh - th) // 2) + y_offset
-    canvas.draw_string(tx, ty, text, color=image_mod.Color.from_rgb(*rgb), scale=scale)
+    tx = rx + max(4, (rw - sz.width()) // 2)
+    ty = ry + max(2, (rh - sz.height()) // 2) + y_offset
+    canvas.draw_string(tx, ty, text, color=_rgb(image_mod, color), scale=scale)
 
 
-def _draw_btn(
+def _draw_flat_btn(
     canvas,
     image_mod,
     rect: Tuple[int, int, int, int],
-    title: str,
-    sub: str,
-    border_rgb: Tuple[int, int, int],
-    fill_rgb: Tuple[int, int, int],
-    title_rgb: Tuple[int, int, int] = (240, 248, 255),
-    sub_rgb: Optional[Tuple[int, int, int]] = None,
-    title_scale: float = 0.92,
-    sub_scale: float = 0.74,
-    thickness: int = 2,
+    label: str,
+    sub: str = "",
+    active: bool = False,
+    accent_bar: Optional[Tuple[int, int, int]] = None,
+    fill: Optional[Tuple[int, int, int]] = None,
+    border: Optional[Tuple[int, int, int]] = None,
+    text_col: Optional[Tuple[int, int, int]] = None,
+    scale: float = 0.86,
 ) -> None:
     rx, ry, rw, rh = rect
-    canvas.draw_rect(rx, ry, rw, rh, color=image_mod.Color.from_rgb(*fill_rgb), thickness=-1)
-    canvas.draw_rect(rx, ry, rw, rh, color=image_mod.Color.from_rgb(*border_rgb), thickness=thickness)
+    bg = fill if fill is not None else (C_WHITE if active else C_CARD)
+    bd = border if border is not None else (C_WHITE if active else C_LINE)
+    tc = text_col if text_col is not None else (C_DARK if active else C_TEXT)
+    sc = (62, 70, 82) if active else C_MUTED
+
+    canvas.draw_rect(rx, ry, rw, rh, color=_rgb(image_mod, bg), thickness=-1)
+    canvas.draw_rect(rx, ry, rw, rh, color=_rgb(image_mod, bd), thickness=1)
+    if accent_bar is not None and not active:
+        canvas.draw_rect(rx, ry + 1, 4, rh - 2, color=_rgb(image_mod, accent_bar), thickness=-1)
     if sub:
-        _draw_centered(canvas, image_mod, rect, title, title_rgb, scale=title_scale, y_offset=-12)
-        _draw_centered(canvas, image_mod, rect, sub, sub_rgb or border_rgb, scale=sub_scale, y_offset=14)
+        _draw_centered(canvas, image_mod, rect, label, tc, scale=scale, y_offset=-10)
+        _draw_centered(canvas, image_mod, rect, sub, sc, scale=scale * 0.78, y_offset=12)
     else:
-        _draw_centered(canvas, image_mod, rect, title, title_rgb, scale=title_scale)
+        _draw_centered(canvas, image_mod, rect, label, tc, scale=scale)
 
 
-def _wrap_zh(text: str, max_chars: int = 28) -> Tuple[str, str]:
+def _trim_zh(text: str, max_chars: int = 32) -> str:
     clean = " ".join(str(text or "").strip().split())
     if len(clean) <= max_chars:
-        return clean, ""
-    line1 = clean[:max_chars]
-    rem = clean[max_chars:]
-    if len(rem) > max_chars:
-        rem = rem[: max_chars - 1] + "…"
-    return line1, rem
+        return clean
+    return clean[: max_chars - 1] + "…"
 
 
 def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
@@ -298,7 +304,7 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     try:
         from maix import app, display, image, touchscreen  # type: ignore
     except ImportError:
-        print("[ERROR] 当前非松果 CAM (MaixPy) 环境。电脑端请访问 http://192.168.43.23:8090/tuanzi")
+        print("[ERROR] 当前非松果 CAM (MaixPy) 环境。请访问 http://192.168.43.23:8090/debug")
         sys.exit(1)
 
     signal.signal(signal.SIGTERM, _handle_stop)
@@ -320,81 +326,73 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     disp = display.Display(width=W, height=H)
     ts = touchscreen.TouchScreen()
     poller = _StatePoller(api_base)
-    spk = _SpeakerVolumeController(initial_pct=80)
-    spk.set_volume(80)
     local_ip = _get_local_ip()
-    print(f"[OK] 松果 CAM 2.4寸中文唤醒词触屏已点亮 ({W}x{H}, zh={zh_loaded}, ip={local_ip})", flush=True)
+    print(f"[OK] 松果 CAM 2.4寸极简主屏与二级控制台已点亮 ({W}x{H}, zh={zh_loaded}, ip={local_ip})", flush=True)
 
-    # ===== 主界面热区 =====
-    H_BTN_MIC = (8, 12, 110, 114)
-    H_BTN_MOKU = (8, 138, 110, 114)
-    H_BTN_SKIN = (8, 264, 110, 114)
+    # ===== 一级主界面热区（极简：仅有左上快捷唤醒状态区 + 右上唯一「控制」入口 + 中央纯净表情） =====
+    H_TOP_WAKE = (8, 8, 176, 56)
+    H_TOP_MENU = (W - 114, 12, 98, 44)
+    H_FACE_ZONE = (130, 12, 380, 372)
 
-    H_BTN_PANEL = (W - 118, 12, 110, 102)
-    H_BTN_VOL_UP = (W - 118, 124, 110, 74)
-    H_BTN_VOL_DN = (W - 118, 206, 110, 74)
-    H_BTN_ALERT = (W - 118, 290, 110, 88)
-    H_FACE_RECT = (126, 8, 388, 382)
+    # ===== 二级控制窗口顶部栏（极简下划线 3 页签） =====
+    P_BACK = (12, 10, 96, 44)
+    P_TAB_0 = (134, 8, 152, 48)  # 语音音量
+    P_TAB_1 = (298, 8, 152, 48)  # 车载功能
+    P_TAB_2 = (462, 8, 152, 48)  # 形象系统
 
-    # ===== 控制台导航热区 =====
-    P_BTN_BACK = (8, 8, 108, 56)
-    P_TAB_0 = (124, 8, 166, 56)  # 唤醒与音量
-    P_TAB_1 = (298, 8, 164, 56)  # 车载功能
-    P_TAB_2 = (470, 8, 162, 56)  # 皮肤系统
+    # 二级页签 0：语音音量
+    T0_VOL_DN = (20, 104, 68, 46)
+    T0_VOL_BAR = (98, 104, 444, 46)
+    T0_VOL_UP = (552, 104, 68, 46)
 
-    # Tab 0: 唤醒词 + 音量 + 触发模式 + 灵敏度
-    T0_VOL_DN = (14, 96, 86, 54)
-    T0_VOL_BAR = (108, 96, 424, 54)
-    T0_VOL_UP = (540, 96, 86, 54)
+    T0_M_WAKE = (20, 178, 146, 48)
+    T0_M_TAP = (172, 178, 146, 48)
+    T0_M_OPEN = (324, 178, 146, 48)
+    T0_TALK_NOW = (484, 178, 136, 48)
 
-    T0_MODE_WAKE = (14, 178, 196, 66)
-    T0_MODE_TAP = (222, 178, 196, 66)
-    T0_MODE_OPEN = (430, 178, 196, 66)
-
-    # 6 个可勾选的快捷中文唤醒词按钮 (2x3)
-    T0_WORD_BTNS: List[Tuple[str, Tuple[int, int, int, int]]] = [
-        (TOUCH_WAKE_PRESETS[0], (14, 274, 196, 54)),
-        (TOUCH_WAKE_PRESETS[1], (222, 274, 196, 54)),
-        (TOUCH_WAKE_PRESETS[2], (430, 274, 196, 54)),
-        (TOUCH_WAKE_PRESETS[3], (14, 336, 196, 54)),
-        (TOUCH_WAKE_PRESETS[4], (222, 336, 196, 54)),
-        (TOUCH_WAKE_PRESETS[5], (430, 336, 196, 54)),
+    T0_WORDS: List[Tuple[str, Tuple[int, int, int, int]]] = [
+        (TOUCH_WAKE_PRESETS[0], (20, 260, 192, 50)),
+        (TOUCH_WAKE_PRESETS[1], (224, 260, 192, 50)),
+        (TOUCH_WAKE_PRESETS[2], (428, 260, 192, 50)),
+        (TOUCH_WAKE_PRESETS[3], (20, 320, 192, 50)),
+        (TOUCH_WAKE_PRESETS[4], (224, 320, 192, 50)),
+        (TOUCH_WAKE_PRESETS[5], (428, 320, 192, 50)),
     ]
 
-    # 唤醒灵敏度 3 档 (底部)
-    T0_THR_HIGH = (14, 412, 146, 56)    # 灵敏 0.20
-    T0_THR_STD = (168, 412, 146, 56)    # 标准 0.30
-    T0_THR_STRICT = (322, 412, 146, 56) # 防误触 0.45
-    T0_THR_RESET = (476, 412, 150, 56)  # 恢复默认团子
+    T0_THR_HI = (20, 404, 140, 48)
+    T0_THR_STD = (168, 404, 140, 48)
+    T0_THR_STR = (316, 404, 140, 48)
+    T0_RESET = (472, 404, 148, 48)
 
-    # Tab 1: 车载核心功能
-    T1_LANDSLIDE = (14, 82, 196, 102)
-    T1_TREE = (222, 82, 196, 102)
-    T1_PARKING = (430, 82, 196, 102)
-    T1_MUSE = (14, 196, 196, 102)
-    T1_NAV = (222, 196, 196, 102)
-    T1_DROWSY = (430, 196, 196, 102)
-    T1_L_ORANGE = (14, 314, 146, 68)
-    T1_L_BLUE = (169, 314, 146, 68)
-    T1_L_MINT = (324, 314, 146, 68)
-    T1_L_OFF = (479, 314, 147, 68)
+    # 二级页签 1：车载功能
+    T1_LAND = (20, 82, 192, 92)
+    T1_TREE = (224, 82, 192, 92)
+    T1_PARK = (428, 82, 192, 92)
+    T1_MUSE = (20, 188, 192, 92)
+    T1_NAV = (224, 188, 192, 92)
+    T1_DROWSY = (428, 188, 192, 92)
 
-    # Tab 2: 皮肤与系统
+    T1_L_ORA = (20, 312, 112, 52)
+    T1_L_BLU = (142, 312, 112, 52)
+    T1_L_MNT = (264, 312, 112, 52)
+    T1_L_OFF = (386, 312, 112, 52)
+    T1_CLEAR = (508, 312, 112, 52)
+
+    # 二级页签 2：形象系统
     T2_SKINS = [
-        ("tuanzi", (14, 82, 146, 104)),
-        ("thanos", (169, 82, 146, 104)),
-        ("naiwa", (324, 82, 146, 104)),
-        ("taffy", (479, 82, 147, 104)),
+        ("tuanzi", (20, 86, 142, 96)),
+        ("thanos", (173, 86, 142, 96)),
+        ("naiwa", (326, 86, 142, 96)),
+        ("taffy", (479, 86, 141, 96)),
     ]
-    T2_MOKU = (14, 202, 196, 84)
-    T2_NORMAL = (222, 202, 196, 84)
-    T2_CLEAR = (430, 202, 196, 84)
-    T2_RECONNECT_O5 = (352, 306, 274, 72)
-    T2_EXIT_HOME = (352, 390, 274, 72)
+    T2_MOKU = (20, 206, 192, 74)
+    T2_NORMAL = (224, 206, 192, 74)
+    T2_RECONN = (428, 206, 192, 74)
+    T2_EXIT = (448, 392, 172, 56)
 
     sprite_cache: Dict[str, object] = {}
 
-    def get_cached_sprite(skin: str, state: str):
+    def get_sprite(skin: str, state: str):
         p = resolve_sprite_path(skin, state)
         if p is None:
             return None
@@ -404,14 +402,14 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                 loaded = image.load(key)
                 if loaded.width() == 240 and loaded.height() == 320:
                     loaded = loaded.crop(0, 40, 240, 240)
-                loaded = loaded.resize(376, 376)
+                loaded = loaded.resize(368, 368)
                 sprite_cache[key] = loaded
             except Exception as exc:
-                print(f"[WARN] 加载素材失败 {key}: {exc}", flush=True)
+                print(f"[WARN] load sprite failed {key}: {exc}", flush=True)
                 return None
         return sprite_cache[key]
 
-    view_mode = "home"
+    view_mode = "home"  # "home" | "panel"
     active_tab = 0
     was_pressed = False
     last_tap_mono = 0.0
@@ -419,29 +417,30 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     last_wake_status = ""
     knock_anim_until = 0.0
     pat_anim_until = 0.0
-    ripple_pos: Optional[Tuple[int, int]] = None
-    ripple_until = 0.0
     home_arm_until = 0.0
-    status_banner = "直接喊「团子」即可唤醒语音！手机打开 :8090/settings 可自定义唤醒词"
-    status_color = (120, 235, 220)
-    status_override_until = time.monotonic() + 7.0
+    panel_toast = ""
+    panel_toast_until = 0.0
+    home_toast = ""
+    home_toast_until = 0.0
 
-    def set_banner(msg: str, rgb: Tuple[int, int, int] = (140, 220, 255), dur: float = 4.5) -> None:
-        nonlocal status_banner, status_color, status_override_until
-        status_banner = msg
-        status_color = rgb
-        status_override_until = time.monotonic() + dur
+    def show_msg(msg: str, dur: float = 3.6) -> None:
+        nonlocal panel_toast, panel_toast_until, home_toast, home_toast_until
+        panel_toast = msg
+        panel_toast_until = time.monotonic() + dur
+        home_toast = msg
+        home_toast_until = time.monotonic() + dur
 
     try:
         while _running and not app.need_exit():
             now = time.monotonic()
-            ui, wk = poller.get()
+            ui, wk, vol_pct = poller.get()
             skin = str(ui.get("active_skin", "tuanzi"))
             t_state = str(ui.get("tuanzi_state", "idle"))
             hazard = ui.get("active_hazard")
             pending = ui.get("pending_muse")
             imu = ui.get("imu_physics") or {}
             moku_count = int(ui.get("moku_count", 0))
+            driving_load = str(ui.get("driving_load", "low"))
             subtitle_ai = str(ui.get("subtitle_ai", "")).strip()
 
             wk_mode = str(wk.get("mode", "wake_word"))
@@ -454,20 +453,19 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
             wk_ready = bool(wk_rt.get("kws_ready", False))
             wk_last_word = str(wk_rt.get("last_triggered_word", ""))
 
-            # 监听唤醒状态切换，给出即时中文提示
             if wk_status != last_wake_status:
                 if wk_status == "connecting":
-                    set_banner(f"已听到「{wk_last_word or primary_word}」！正在接通语音...", (255, 210, 70), 5.0)
+                    show_msg(f"已听到「{wk_last_word or primary_word}」，正在接通语音...", 4.5)
                 elif wk_status == "listening":
-                    set_banner(f"语音已就绪！请直接说指令（如：换灭霸、敲木鱼）", (75, 245, 155), 5.0)
+                    show_msg("语音已就绪，请直接说出指令", 4.0)
                 elif wk_status == "standby" and last_wake_status in ("listening", "connecting"):
-                    set_banner(f"对话已结束，回到离线唤醒待机（喊「{primary_word}」唤醒）", (130, 210, 250), 4.0)
+                    show_msg(f"对话已结束，回到「{primary_word}」离线待机", 3.2)
                 last_wake_status = wk_status
 
             if moku_count > last_seen_moku:
                 last_seen_moku = moku_count
-                knock_anim_until = now + 0.34
-                set_banner(f"咚——功德 +1！（累计 {moku_count} 次 · 点脸可继续连敲）", (255, 215, 70), 3.5)
+                knock_anim_until = now + 0.30
+                show_msg(f"功德 +1（累计 {moku_count} 次 · 轻点头像继续）", 3.0)
 
             tx, ty, pressed = ts.read()
             is_new_tap = bool(pressed) and (not was_pressed) and ((now - last_tap_mono) >= 0.16)
@@ -475,88 +473,55 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
 
             if is_new_tap:
                 last_tap_mono = now
-                ripple_pos = (int(tx), int(ty))
-                ripple_until = now + 0.25
                 print(f"[touch] view={view_mode} tab={active_tab} ({tx},{ty})", flush=True)
 
                 if view_mode == "home":
-                    if _in_rect(tx, ty, H_BTN_PANEL):
-                        view_mode = "panel"
-                    elif _in_rect(tx, ty, H_BTN_MIC):
-                        if wk_status in ("listening", "connecting"):
-                            _post_json_async(api_base, "/api/v1/wake_words/action", {"action": "sleep"}, on_done=poller.patch_wake)
-                            set_banner(f"正在结束对话，返回「{primary_word}」唤醒待机...", (140, 205, 245), 3.5)
-                        else:
-                            _post_json_async(api_base, "/api/v1/wake_words/action", {"action": "wake"}, on_done=poller.patch_wake)
-                            set_banner("已手动唤醒！正在接通语音，听到提示音后请说...", (255, 210, 70), 5.0)
-                    elif _in_rect(tx, ty, H_BTN_MOKU):
-                        if t_state == "moku":
-                            poller.patch_optimistic(tuanzi_state="happy")
-                            _post_json_async(api_base, "/api/v1/moku/exit", {"synthesize_audio": False})
-                            set_banner("已退出敲木鱼模式，恢复正常陪伴", (130, 215, 255), 3.0)
-                        else:
-                            nxt_cnt = moku_count + 1
-                            last_seen_moku = nxt_cnt
-                            knock_anim_until = now + 0.34
-                            poller.patch_optimistic(tuanzi_state="moku", moku_count=nxt_cnt)
-                            _post_json_async(api_base, "/api/v1/moku", {"synthesize_audio": False})
-                            set_banner(f"木鱼模式已开启！功德 +{nxt_cnt}，点脸连敲", (255, 215, 70), 4.0)
-                    elif _in_rect(tx, ty, H_BTN_SKIN):
-                        nxt_s = SKIN_ORDER[(SKIN_ORDER.index(skin) + 1) % len(SKIN_ORDER)] if skin in SKIN_ORDER else "tuanzi"
-                        poller.patch_optimistic(active_skin=nxt_s, tuanzi_state="happy")
-                        _post_json_async(api_base, "/api/v1/skin", {"skin": nxt_s, "synthesize_audio": False})
-                        set_banner(f"已切换皮肤：{SKIN_NAMES_ZH.get(nxt_s, nxt_s)}", SKIN_ACCENTS.get(nxt_s, (0, 210, 255)), 3.0)
-                    elif _in_rect(tx, ty, H_BTN_VOL_UP):
-                        v = spk.set_volume(spk.volume_pct + 10)
-                        set_banner(f"扬声器音量已调大至 {v}%（实时生效）", (110, 235, 175), 2.8)
-                    elif _in_rect(tx, ty, H_BTN_VOL_DN):
-                        v = spk.set_volume(spk.volume_pct - 10)
-                        set_banner(f"扬声器音量已调小至 {v}%（实时生效）", (140, 200, 245), 2.8)
-                    elif _in_rect(tx, ty, H_BTN_ALERT):
+                    if _in_rect(tx, ty, H_TOP_MENU):
                         if hazard:
                             poller.patch_optimistic(active_hazard=None, tuanzi_state="idle")
                             _post_json_async(api_base, "/api/v1/hazard/clear", {})
-                            set_banner("前方路障警报已解除，恢复安全巡航", (85, 240, 160), 3.0)
+                            show_msg("路障警报已解除，恢复正常巡航")
                         else:
-                            poller.patch_optimistic(active_hazard={"hazard": "landslide"}, tuanzi_state="obstacle", hold_sec=0.9)
-                            _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "landslide", "synthesize_audio": False})
-                            set_banner("高危预警：前方弯道山体滑坡！请立刻减速", (255, 100, 65), 5.0)
-                    elif _in_rect(tx, ty, H_FACE_RECT):
+                            view_mode = "panel"
+                    elif _in_rect(tx, ty, H_TOP_WAKE):
+                        if wk_status in ("listening", "connecting"):
+                            _post_json_async(api_base, "/api/v1/wake_words/action", {"action": "sleep"}, on_done=poller.patch_wake)
+                            show_msg("正在结束本轮语音对话...")
+                        else:
+                            _post_json_async(api_base, "/api/v1/wake_words/action", {"action": "wake"}, on_done=poller.patch_wake)
+                            show_msg("已手动触发唤醒，正在连接语音...")
+                    elif _in_rect(tx, ty, H_FACE_ZONE):
                         if pending:
                             poller.patch_optimistic(pending_muse=None, tuanzi_state="happy")
                             _post_json_async(
                                 api_base,
                                 "/api/v1/muse/approve",
                                 {"method": "screen_tap", "synthesize_audio": False},
-                                on_done=lambda d: set_banner(
-                                    d.get("ui_state", {}).get("subtitle_ai", "Muse 任务已授权执行！"),
-                                    (80, 245, 165),
-                                    5.0,
-                                ),
+                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "Muse 任务已授权执行"), 5.0),
                             )
-                            set_banner("正在执行已授权的 Muse 个人代办...", (80, 245, 165), 3.0)
+                            show_msg("已授权执行 Muse 个人代办")
                         elif hazard:
-                            set_banner("障碍警报最高优先级锁定！请点右下「解除警报」", (255, 190, 50), 2.5)
+                            show_msg("高危路障锁定中，点右上角「解除」清除", 2.5)
                         elif t_state == "moku":
                             nxt_cnt = moku_count + 1
                             last_seen_moku = nxt_cnt
-                            knock_anim_until = now + 0.34
+                            knock_anim_until = now + 0.30
                             poller.patch_optimistic(tuanzi_state="moku", moku_count=nxt_cnt)
                             _post_json_async(api_base, "/api/v1/moku", {"synthesize_audio": False})
-                            set_banner(f"咚——功德 +1！（累计 {nxt_cnt} 次）", (255, 215, 70), 3.0)
+                            show_msg(f"功德 +1（累计 {nxt_cnt} 次）", 2.5)
                         else:
-                            pat_anim_until = now + 0.45
+                            pat_anim_until = now + 0.38
                             poller.patch_optimistic(tuanzi_state="shy", hold_sec=0.8)
                             _post_json_async(
                                 api_base,
                                 "/api/v1/sensor/event",
                                 {"type": "event", "event": "touch", "data": {"pressed": True}, "synthesize_audio": False},
                             )
-                            set_banner("摸摸头触发害羞表情~ 堵车也要好心情！", (255, 145, 205), 3.0)
+                            show_msg("摸头互动已触发", 2.4)
 
                 else:
-                    # ===== 控制台触控分发 =====
-                    if _in_rect(tx, ty, P_BTN_BACK):
+                    # ===== 二级控制窗口交互 =====
+                    if _in_rect(tx, ty, P_BACK):
                         view_mode = "home"
                     elif _in_rect(tx, ty, P_TAB_0):
                         active_tab = 0
@@ -567,393 +532,333 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
 
                     elif active_tab == 0:
                         if _in_rect(tx, ty, T0_VOL_DN):
-                            v = spk.set_volume(spk.volume_pct - 10)
-                            set_banner(f"扬声器音量：{v}%", (130, 215, 255), 3.0)
+                            v = poller.set_volume_local(vol_pct - 10)
+                            show_msg(f"扬声器音量已调至 {v}%")
                         elif _in_rect(tx, ty, T0_VOL_UP):
-                            v = spk.set_volume(spk.volume_pct + 10)
-                            set_banner(f"扬声器音量：{v}%", (110, 240, 175), 3.0)
+                            v = poller.set_volume_local(vol_pct + 10)
+                            show_msg(f"扬声器音量已调至 {v}%")
                         elif _in_rect(tx, ty, T0_VOL_BAR):
                             bx, _, bw, _ = T0_VOL_BAR
                             ratio = max(0.0, min(1.0, (tx - bx) / float(bw)))
-                            v = spk.set_volume(int(round(ratio * 10)) * 10)
-                            set_banner(f"扬声器音量已直调至 {v}%", (110, 240, 175), 3.0)
-                        elif _in_rect(tx, ty, T0_MODE_WAKE):
+                            v = poller.set_volume_local(int(round(ratio * 10)) * 10)
+                            show_msg(f"扬声器音量已调至 {v}%")
+                        elif _in_rect(tx, ty, T0_M_WAKE):
                             _post_json_async(api_base, "/api/v1/wake_words", {"mode": "wake_word"}, on_done=poller.patch_wake)
-                            set_banner(f"已切为「喊词唤醒」：直接喊「{primary_word}」触发！", (75, 240, 175), 4.0)
-                        elif _in_rect(tx, ty, T0_MODE_TAP):
+                            show_msg(f"已切换：喊词唤醒（默认「{primary_word}」）")
+                        elif _in_rect(tx, ty, T0_M_TAP):
                             _post_json_async(api_base, "/api/v1/wake_words", {"mode": "tap_talk"}, on_done=poller.patch_wake)
-                            set_banner("已切为「点按对讲」：待机绝对静音，点屏说话", (130, 215, 255), 4.0)
-                        elif _in_rect(tx, ty, T0_MODE_OPEN):
+                            show_msg("已切换：点按对讲（待机静音）")
+                        elif _in_rect(tx, ty, T0_M_OPEN):
                             _post_json_async(api_base, "/api/v1/wake_words", {"mode": "always_on"}, on_done=poller.patch_wake)
-                            set_banner("已切为「常开对话」：适合安静车内免唤醒连聊", (255, 200, 70), 4.0)
-                        elif _in_rect(tx, ty, T0_THR_HIGH):
+                            show_msg("已切换：常开对话（安静车内）")
+                        elif _in_rect(tx, ty, T0_TALK_NOW):
+                            act = "sleep" if wk_status in ("listening", "connecting") else "wake"
+                            _post_json_async(api_base, "/api/v1/wake_words/action", {"action": act}, on_done=poller.patch_wake)
+                            show_msg("已结束对话" if act == "sleep" else "已触发手动唤醒，返回主屏说话")
+                            if act == "wake":
+                                view_mode = "home"
+                        elif _in_rect(tx, ty, T0_THR_HI):
                             _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.20}, on_done=poller.patch_wake)
-                            set_banner("唤醒灵敏度：极灵敏 (0.20)", (85, 240, 175), 3.0)
+                            show_msg("唤醒灵敏度：灵敏 (0.20)")
                         elif _in_rect(tx, ty, T0_THR_STD):
                             _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.30}, on_done=poller.patch_wake)
-                            set_banner("唤醒灵敏度：标准推荐 (0.30)", (120, 215, 255), 3.0)
-                        elif _in_rect(tx, ty, T0_THR_STRICT):
+                            show_msg("唤醒灵敏度：标准 (0.30)")
+                        elif _in_rect(tx, ty, T0_THR_STR):
                             _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.45}, on_done=poller.patch_wake)
-                            set_banner("唤醒灵敏度：严格防误触 (0.45)", (255, 195, 75), 3.0)
-                        elif _in_rect(tx, ty, T0_THR_RESET):
+                            show_msg("唤醒灵敏度：严格 (0.45)")
+                        elif _in_rect(tx, ty, T0_RESET):
                             _post_json_async(api_base, "/api/v1/wake_words", {"action": "reset_default"}, on_done=poller.patch_wake)
-                            set_banner("已恢复默认唤醒词「团子」", (120, 235, 220), 3.5)
+                            show_msg("已恢复默认唤醒词「团子」")
                         else:
-                            for w_txt, rect in T0_WORD_BTNS:
+                            for w_txt, rect in T0_WORDS:
                                 if _in_rect(tx, ty, rect):
                                     _post_json_async(api_base, "/api/v1/wake_words", {"action": "toggle", "word": w_txt}, on_done=poller.patch_wake)
-                                    set_banner(f"已更新唤醒词「{w_txt}」，NPU 自动热重载！", (0, 230, 215), 3.5)
+                                    show_msg(f"已更新唤醒词「{w_txt}」")
                                     break
 
                     elif active_tab == 1:
-                        if _in_rect(tx, ty, T1_LANDSLIDE):
-                            poller.patch_optimistic(active_hazard={"hazard": "landslide"}, tuanzi_state="obstacle", hold_sec=1.0)
+                        if _in_rect(tx, ty, T1_LAND):
+                            poller.patch_optimistic(active_hazard={"hazard": "landslide", "label_zh": "山体滑坡"}, tuanzi_state="obstacle", hold_sec=1.0)
                             _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "landslide", "synthesize_audio": False})
-                            set_banner("已触发远距山体滑坡高危预警！", (255, 95, 65), 5.0)
+                            show_msg("已触发远距山体滑坡高危预警", 5.0)
                             view_mode = "home"
                         elif _in_rect(tx, ty, T1_TREE):
-                            poller.patch_optimistic(active_hazard={"hazard": "fallen_tree"}, tuanzi_state="obstacle", hold_sec=1.0)
+                            poller.patch_optimistic(active_hazard={"hazard": "fallen_tree", "label_zh": "路面倒树"}, tuanzi_state="obstacle", hold_sec=1.0)
                             _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "fallen_tree", "synthesize_audio": False})
-                            set_banner("已触发前方路面倒树高危预警！", (255, 140, 50), 5.0)
+                            show_msg("已触发前方路面倒树预警", 5.0)
                             view_mode = "home"
-                        elif _in_rect(tx, ty, T1_PARKING):
+                        elif _in_rect(tx, ty, T1_PARK):
                             _post_json_async(
                                 api_base,
                                 "/api/v1/parking/engine_off",
                                 {"trigger": "touch_panel", "synthesize_audio": False},
-                                on_done=lambda d: set_banner(
-                                    d.get("parking_reminder", {}).get("speech", "已触发熄火下车防遗忘清单！"),
-                                    (255, 215, 80),
-                                    7.0,
-                                ),
+                                on_done=lambda d: show_msg(d.get("parking_reminder", {}).get("speech", "已生成下车防遗忘清单"), 6.5),
                             )
-                            set_banner("正在生成下车防遗忘清单...", (255, 215, 80), 3.0)
+                            show_msg("正在播报熄火下车清单...")
                             view_mode = "home"
                         elif _in_rect(tx, ty, T1_MUSE):
                             _post_json_async(
                                 api_base,
                                 "/api/v1/interact/text",
                                 {"text": "帮我给家人发个消息说前方路况良好正在回家", "synthesize_audio": False},
-                                on_done=lambda d: set_banner(
-                                    d.get("ui_state", {}).get("subtitle_ai", "Muse 消息已起草，请点屏幕中央授权发送！"),
-                                    (0, 225, 255),
-                                    7.0,
-                                ),
+                                on_done=lambda d: show_msg(d.get("ui_state", {}).get("subtitle_ai", "Muse 已起草，点头像一键授权"), 6.0),
                             )
-                            set_banner("Muse 正在起草消息，返回主屏点脸一键授权！", (0, 225, 255), 4.0)
+                            show_msg("Muse 正在起草消息，返回主屏点头像授权")
                             view_mode = "home"
                         elif _in_rect(tx, ty, T1_NAV):
                             _post_json_async(
                                 api_base,
                                 "/api/v1/harness/tool/check_vehicle_and_nav",
                                 {"query_fuel": True},
-                                on_done=lambda d: set_banner(
-                                    d.get("spoken_reply", "已查询最近服务区与加油站"),
-                                    (85, 240, 175),
-                                    7.0,
-                                ),
+                                on_done=lambda d: show_msg(d.get("spoken_reply", "已查询沿途服务区"), 6.0),
                             )
-                            set_banner("正在查询沿途最近加油站与服务区...", (85, 240, 175), 3.0)
+                            show_msg("正在查询最近服务区与加油站...")
                         elif _in_rect(tx, ty, T1_DROWSY):
                             poller.patch_optimistic(tuanzi_state="drowsy", hold_sec=1.0)
                             _post_json_async(api_base, "/api/v1/drowsy", {"synthesize_audio": False})
-                            set_banner("别打瞌睡啦！已开启冰蓝提神灯与防困提醒", (0, 230, 255), 5.0)
+                            show_msg("防困醒醒提醒已开启", 4.5)
                             view_mode = "home"
-                        elif _in_rect(tx, ty, T1_L_ORANGE):
+                        elif _in_rect(tx, ty, T1_L_ORA):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "breathe", "color": "落日橙", "brightness": 72})
-                            set_banner("氛围灯已切换：落日橙呼吸灯", (255, 145, 65), 3.5)
-                        elif _in_rect(tx, ty, T1_L_BLUE):
+                            show_msg("氛围灯：落日橙")
+                        elif _in_rect(tx, ty, T1_L_BLU):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "solid", "color": "冰蓝", "brightness": 82})
-                            set_banner("氛围灯已切换：冰蓝提神灯", (70, 220, 255), 3.5)
-                        elif _in_rect(tx, ty, T1_L_MINT):
+                            show_msg("氛围灯：冰蓝提神")
+                        elif _in_rect(tx, ty, T1_L_MNT):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "breathe", "color": "薄荷绿", "brightness": 65})
-                            set_banner("氛围灯已切换：薄荷绿护眼灯", (85, 240, 175), 3.5)
+                            show_msg("氛围灯：薄荷护眼")
                         elif _in_rect(tx, ty, T1_L_OFF):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "off", "brightness": 0})
-                            set_banner("氛围灯已关闭", (160, 175, 195), 3.0)
+                            show_msg("氛围灯已关闭")
+                        elif _in_rect(tx, ty, T1_CLEAR):
+                            poller.patch_optimistic(active_hazard=None, tuanzi_state="idle")
+                            _post_json_async(api_base, "/api/v1/hazard/clear", {})
+                            show_msg("已清除所有路障警报")
 
                     elif active_tab == 2:
-                        matched_skin = False
+                        hit_skin = False
                         for sid, rect in T2_SKINS:
                             if _in_rect(tx, ty, rect):
-                                matched_skin = True
+                                hit_skin = True
                                 poller.patch_optimistic(active_skin=sid, tuanzi_state="happy")
                                 _post_json_async(api_base, "/api/v1/skin", {"skin": sid, "synthesize_audio": False})
-                                set_banner(f"已切换皮肤：{SKIN_NAMES_ZH[sid]}", SKIN_ACCENTS[sid], 3.5)
+                                show_msg(f"已切换形象：{SKIN_NAMES_ZH[sid]}")
                                 view_mode = "home"
                                 break
-                        if not matched_skin:
+                        if not hit_skin:
                             if _in_rect(tx, ty, T2_MOKU):
                                 nxt_cnt = moku_count + 1
                                 last_seen_moku = nxt_cnt
-                                knock_anim_until = now + 0.34
+                                knock_anim_until = now + 0.30
                                 poller.patch_optimistic(tuanzi_state="moku", moku_count=nxt_cnt)
                                 _post_json_async(api_base, "/api/v1/moku", {"synthesize_audio": False})
-                                set_banner(f"进入木鱼模式！功德 +{nxt_cnt}", (255, 215, 70), 3.5)
+                                show_msg(f"进入敲木鱼模式 · 功德 +{nxt_cnt}")
                                 view_mode = "home"
                             elif _in_rect(tx, ty, T2_NORMAL):
                                 poller.patch_optimistic(tuanzi_state="idle", active_hazard=None)
                                 _post_json_async(api_base, "/api/v1/moku/exit", {"synthesize_audio": False})
                                 _post_json_async(api_base, "/api/v1/hazard/clear", {})
-                                set_banner("已恢复正常陪伴待机状态", (130, 215, 255), 3.0)
+                                show_msg("已恢复正常待机状态")
                                 view_mode = "home"
-                            elif _in_rect(tx, ty, T2_CLEAR):
-                                poller.patch_optimistic(active_hazard=None, tuanzi_state="idle")
-                                _post_json_async(api_base, "/api/v1/hazard/clear", {})
-                                set_banner("已清空所有路障警报", (90, 240, 165), 3.0)
-                            elif _in_rect(tx, ty, T2_RECONNECT_O5):
+                            elif _in_rect(tx, ty, T2_RECONN):
                                 _post_json_async(api_base, "/api/v1/wake_words/action", {"action": "reconnect"}, on_done=poller.patch_wake)
-                                set_banner("已发送语音调度重连指令！", (255, 200, 70), 4.0)
-                            elif _in_rect(tx, ty, T2_EXIT_HOME):
+                                show_msg("已重新初始化语音唤醒服务")
+                            elif _in_rect(tx, ty, T2_EXIT):
                                 if now < home_arm_until:
                                     _exit_to_launcher = True
                                     _running = False
                                     break
                                 else:
                                     home_arm_until = now + 2.5
-                                    set_banner("再点一次「退出回松果桌面」确认退出", (255, 160, 50), 2.5)
+                                    show_msg("再点一次确认返回松果原厂桌面", 2.5)
 
-            # ======================== 开始绘制 640x480 画面 ========================
+            # ======================== 渲染 640x480 画面 ========================
             canvas = image.Image(W, H, image.Format.FMT_RGB888)
 
             if view_mode == "home":
-                canvas.draw_rect(0, 0, W, H, color=image.Color.from_rgb(0, 0, 0), thickness=-1)
+                # 1. 纯黑 OLED 画布，与边框无痕融合
+                canvas.draw_rect(0, 0, W, H, color=_rgb(image, C_BLACK), thickness=-1)
 
+                # 2. 中央纯净大表情（无两侧按钮干扰）
                 dx = int(max(-1.0, min(1.0, float(imu.get("eye_x", 0.0)))) * 16)
                 dy = int(max(-1.0, min(1.0, float(imu.get("eye_y", 0.0)))) * 12)
-
                 knock_active = now < knock_anim_until
                 if knock_active:
-                    prog = (knock_anim_until - now) / 0.34
-                    dy += int(15 * prog)
+                    dy += int(14 * ((knock_anim_until - now) / 0.30))
 
-                sprite = get_cached_sprite(skin, t_state)
+                sprite = get_sprite(skin, t_state)
                 if sprite is not None:
-                    sx = (W - sprite.width()) // 2 + dx
-                    sy = 10 + dy
-                    canvas.draw_image(sx, sy, sprite)
+                    canvas.draw_image((W - sprite.width()) // 2 + dx, 14 + dy, sprite)
 
                 if knock_active:
-                    prog = (knock_anim_until - now) / 0.34
-                    gold = image.Color.from_rgb(255, 212, 60)
-                    canvas.draw_circle(W // 2, 198, int(176 + (1.0 - prog) * 26), color=gold, thickness=4)
-                    _draw_centered(canvas, image, (180, max(6, int(36 - (1.0 - prog) * 24)), 280, 32), "功德 +1", (255, 224, 70), scale=1.25)
+                    _draw_centered(canvas, image, (220, 20, 200, 30), "功德 +1", C_AMBER, scale=1.05)
 
-                if now < pat_anim_until:
-                    canvas.draw_circle(W // 2, 198, 186, color=image.Color.from_rgb(255, 130, 195), thickness=3)
-
-                # 左侧按钮 1：语音唤醒状态 / 手动唤醒键
-                short_w = primary_word[:4]
+                # 3. 顶部左侧：极简状态指示点（非生硬大方块）
                 if wk_status == "listening":
-                    pulse = (55, 245, 150) if int(now * 3) % 2 == 0 else (35, 195, 120)
-                    _draw_btn(canvas, image, H_BTN_MIC, "聆听中", f"剩{wk_rem}秒 点停", pulse, (12, 54, 34), title_rgb=(220, 255, 235), thickness=3)
+                    dot_col = C_OK
+                    top_lbl = f"聆听中 {wk_rem}s"
                 elif wk_status == "connecting":
-                    _draw_btn(canvas, image, H_BTN_MIC, "已唤醒!", "接通语音中", (255, 205, 65), (54, 40, 10), thickness=3)
-                elif wk_status == "always_on":
-                    _draw_btn(canvas, image, H_BTN_MIC, "常开对话", "语音在线", (0, 225, 235), (12, 46, 56), thickness=2)
+                    dot_col = C_AMBER
+                    top_lbl = "接通语音..."
                 elif wk_mode == "tap_talk":
-                    _draw_btn(canvas, image, H_BTN_MIC, "点此说话", "静音防误触", (105, 175, 235), (14, 24, 40))
+                    dot_col = C_MUTED
+                    top_lbl = "静音待机"
+                elif wk_mode == "always_on":
+                    dot_col = C_OK
+                    top_lbl = "常开对话"
                 else:
-                    # wake_word 待机态：显示当前自定义主唤醒词！
-                    b_col = (55, 220, 205) if wk_ready else (155, 175, 205)
-                    sub_lbl = "点此也可说" if wk_ready else "唤醒启动中"
-                    _draw_btn(canvas, image, H_BTN_MIC, f"喊「{short_w}」", sub_lbl, b_col, (12, 34, 42), title_scale=0.84, sub_scale=0.70, thickness=2)
+                    dot_col = C_OK if wk_ready else C_AMBER
+                    top_lbl = f"喊「{primary_word[:4]}」"
 
-                # 左侧按钮 2：木鱼
-                if t_state == "moku":
-                    _draw_btn(canvas, image, H_BTN_MOKU, "退出木鱼", f"功德 +{moku_count}", (255, 210, 60), (52, 38, 8))
-                else:
-                    sub_m = f"功德 +{moku_count}" if moku_count > 0 else "解压模式"
-                    _draw_btn(canvas, image, H_BTN_MOKU, "敲木鱼", sub_m, (210, 175, 80), (26, 22, 12))
+                canvas.draw_circle(24, 34, 5, color=_rgb(image, dot_col), thickness=-1)
+                canvas.draw_string(38, 22, top_lbl, color=_rgb(image, C_TEXT_2), scale=0.84)
 
-                # 左侧按钮 3：换皮肤
-                accent = SKIN_ACCENTS.get(skin, (0, 210, 255))
-                _draw_btn(canvas, image, H_BTN_SKIN, "换皮肤", SKIN_SHORT_ZH.get(skin, skin), accent, (18, 22, 34))
-
-                # 右侧按钮 1：控制台
-                _draw_btn(canvas, image, H_BTN_PANEL, "控制台", "唤醒/功能", (0, 225, 210), (10, 44, 52), title_rgb=(235, 255, 255), thickness=3)
-
-                # 右侧按钮 2 & 3：音量+ / 音量-
-                _draw_btn(canvas, image, H_BTN_VOL_UP, "音量 +", f"当前 {spk.volume_pct}%", (95, 215, 165), (12, 32, 26), title_scale=0.90, sub_scale=0.70)
-                _draw_btn(canvas, image, H_BTN_VOL_DN, "音量 -", "实时调节", (120, 175, 220), (14, 24, 38), title_scale=0.90, sub_scale=0.70)
-
-                # 右侧按钮 4：路障预警 / 解除
+                # 4. 顶部右侧：唯一控制入口（高危警报时切换为简洁解除键）
                 if hazard:
-                    _draw_btn(canvas, image, H_BTN_ALERT, "解除警报", "恢复巡航", (255, 85, 65), (62, 14, 12), thickness=3)
+                    _draw_flat_btn(canvas, image, H_TOP_MENU, "解除", fill=(58, 18, 20), border=C_RED, text_col=(255, 210, 210), scale=0.84)
+                    # 顶部居中极简危险警示条
+                    hz_txt = str(hazard.get("label_zh") or hazard.get("hazard") or "前方路障")
+                    _draw_centered(canvas, image, (170, 14, 300, 36), f"高危预警 · {hz_txt}", C_RED if int(now * 5) % 2 == 0 else C_AMBER, scale=0.92)
                 else:
-                    _draw_btn(canvas, image, H_BTN_ALERT, "路障预警", "点击演练", (255, 165, 50), (38, 22, 8))
+                    mx, my, mw, mh = H_TOP_MENU
+                    canvas.draw_rect(mx, my, mw, mh, color=_rgb(image, C_CARD), thickness=-1)
+                    canvas.draw_rect(mx, my, mw, mh, color=_rgb(image, C_LINE_HI), thickness=1)
+                    # 极简三横线菜单符号 + "控制"
+                    for i in range(3):
+                        ly = my + 15 + i * 6
+                        canvas.draw_rect(mx + 14, ly, 16, 2, color=_rgb(image, C_TEXT_2), thickness=-1)
+                    canvas.draw_string(mx + 38, my + 11, "控制", color=_rgb(image, C_TEXT), scale=0.84)
 
-                # 高危路障红黄爆闪框 / Muse 确认框 / 聆听绿框
-                if hazard:
-                    bcol = image.Color.from_rgb(255, 195, 0) if int(now * 6) % 2 == 0 else image.Color.from_rgb(255, 32, 16)
-                    canvas.draw_rect(126, 6, 388, 384, color=bcol, thickness=6)
-                    _draw_centered(canvas, image, (132, 12, 376, 34), f"高危路障：{str(hazard.get('label_zh') or hazard.get('hazard', '预警'))}", (255, 230, 80), scale=1.0)
-                elif pending:
-                    bcol = image.Color.from_rgb(0, 230, 255)
-                    canvas.draw_rect(126, 6, 388, 384, color=bcol, thickness=5)
-                    pmsg = "点屏幕中央授权执行 Muse" if pending.get("status") == "awaiting_approval" else "驾驶高负荷 · 暂缓打扰"
-                    _draw_centered(canvas, image, (132, 12, 376, 34), pmsg, (140, 245, 255), scale=0.92)
-                elif wk_status == "listening":
-                    bcol = image.Color.from_rgb(55, 240, 150)
-                    canvas.draw_rect(126, 6, 388, 384, color=bcol, thickness=4)
-                    _draw_centered(canvas, image, (132, 10, 376, 32), f"正在聆听指令（剩余 {wk_rem}s）", (150, 255, 195), scale=0.90)
-                elif wk_status == "connecting":
-                    bcol = image.Color.from_rgb(255, 205, 65)
-                    canvas.draw_rect(126, 6, 388, 384, color=bcol, thickness=4)
-                    _draw_centered(canvas, image, (132, 10, 376, 32), f"已唤醒「{wk_last_word or primary_word}」· 接通中...", (255, 230, 120), scale=0.88)
+                if pending and not hazard:
+                    pmsg = "轻点头像授权执行 Muse" if pending.get("status") == "awaiting_approval" else "驾驶高负荷 · 暂缓打扰"
+                    _draw_centered(canvas, image, (160, 16, 320, 32), pmsg, C_AMBER, scale=0.82)
 
-                # 底部实时中文状态与字幕栏
-                bar_col = (255, 90, 60) if hazard else (status_color if now < status_override_until else accent)
-                canvas.draw_rect(8, 396, W - 16, 76, color=image.Color.from_rgb(14, 22, 34), thickness=-1)
-                canvas.draw_rect(8, 396, 6, 76, color=image.Color.from_rgb(*bar_col), thickness=-1)
-                canvas.draw_rect(8, 396, W - 16, 76, color=image.Color.from_rgb(42, 62, 88), thickness=1)
+                # 5. 底部两行极简实时数据 HUD（仅 1px 精密分割线，彻底告别杂乱）
+                hud_line_col = C_RED if hazard else (C_OK if wk_status == "listening" else C_LINE)
+                canvas.draw_rect(20, 392, W - 40, 1, color=_rgb(image, hud_line_col), thickness=-1)
 
-                default_sub = (
-                    f"喊「{'/'.join(wk_words[:3])}」唤醒语音 · 手机 :8090/settings 可自定义词"
-                    if wk_mode == "wake_word"
-                    else (subtitle_ai or f"{SKIN_NAMES_ZH.get(skin, skin)} · {STATE_ZH.get(t_state, t_state)}")
+                skin_zh = SKIN_NAMES_ZH.get(skin, skin)
+                st_zh = STATE_ZH.get(t_state, t_state)
+                load_zh = "高负荷" if driving_load == "high" else "平稳"
+                if moku_count > 0:
+                    line1 = f"{skin_zh}  ·  {st_zh}  ·  功德 {moku_count}  ·  音量 {vol_pct}%  ·  {load_zh}"
+                else:
+                    line1 = f"{skin_zh}  ·  {st_zh}  ·  音量 {vol_pct}%  ·  驾驶{load_zh}"
+
+                line2_raw = (
+                    home_toast
+                    if now < home_toast_until and home_toast
+                    else (subtitle_ai or f"喊「{primary_word}」唤醒语音，点右上角「控制」进入全部设置")
                 )
-                display_msg = status_banner if now < status_override_until else default_sub
-                l1, l2 = _wrap_zh(display_msg, max_chars=28)
-                if l2:
-                    canvas.draw_string(24, 404, l1, color=image.Color.from_rgb(235, 246, 255), scale=0.86)
-                    canvas.draw_string(24, 436, l2, color=image.Color.from_rgb(*bar_col), scale=0.82)
-                else:
-                    canvas.draw_string(24, 420, l1, color=image.Color.from_rgb(235, 246, 255), scale=0.90)
+                line2 = _trim_zh(line2_raw, max_chars=33)
+
+                canvas.draw_string(24, 404, _trim_zh(line1, 34), color=_rgb(image, C_TEXT), scale=0.84)
+                canvas.draw_string(24, 439, line2, color=_rgb(image, C_MUTED if not hazard else C_AMBER), scale=0.78)
 
             else:
-                # ======================== 全功能中文触屏控制台 ========================
-                canvas.draw_rect(0, 0, W, H, color=image.Color.from_rgb(10, 16, 28), thickness=-1)
+                # ======================== 二级哑光工业控制台 ========================
+                canvas.draw_rect(0, 0, W, H, color=_rgb(image, C_BG), thickness=-1)
 
-                _draw_btn(canvas, image, P_BTN_BACK, "← 返回", "", (120, 160, 210), (20, 32, 50), title_scale=0.92)
-                for idx, (rect, label) in enumerate([(P_TAB_0, "唤醒与音量"), (P_TAB_1, "车载功能"), (P_TAB_2, "皮肤系统")]):
-                    is_sel = active_tab == idx
-                    _draw_btn(
-                        canvas, image, rect, label, "",
-                        (0, 225, 210) if is_sel else (55, 78, 108),
-                        (16, 58, 66) if is_sel else (18, 28, 44),
-                        title_rgb=(240, 255, 255) if is_sel else (165, 190, 215),
-                        title_scale=0.90,
-                        thickness=3 if is_sel else 1,
-                    )
+                # 顶部统一导航栏 + 1px 底线
+                canvas.draw_rect(0, 62, W, 1, color=_rgb(image, C_LINE), thickness=-1)
+                _draw_flat_btn(canvas, image, P_BACK, "‹ 返回", fill=C_CARD, border=C_LINE, text_col=C_TEXT_2, scale=0.84)
+
+                for idx, (rect, label) in enumerate([(P_TAB_0, "语音音量"), (P_TAB_1, "车载功能"), (P_TAB_2, "形象系统")]):
+                    sel = active_tab == idx
+                    _draw_centered(canvas, image, rect, label, C_TEXT if sel else C_MUTED, scale=0.88)
+                    if sel:
+                        rx, ry, rw, rh = rect
+                        canvas.draw_rect(rx + 28, 60, rw - 56, 3, color=_rgb(image, C_WHITE), thickness=-1)
 
                 if active_tab == 0:
-                    # 1. 扬声器音量条
-                    canvas.draw_string(16, 70, f"扬声器实时音量：{spk.volume_pct}%（点按或点进度条立即生效）", color=image.Color.from_rgb(185, 225, 250), scale=0.80)
-                    _draw_btn(canvas, image, T0_VOL_DN, "-10%", "", (115, 175, 225), (18, 30, 48), title_scale=0.90)
-                    _draw_btn(canvas, image, T0_VOL_UP, "+10%", "", (85, 230, 170), (14, 44, 34), title_scale=0.90)
+                    # 1. 扬声器音量条（黑白极简风）
+                    canvas.draw_string(22, 74, f"扬声器音量", color=_rgb(image, C_TEXT_2), scale=0.80)
+                    canvas.draw_string(W - 76, 74, f"{vol_pct}%", color=_rgb(image, C_TEXT), scale=0.84)
+                    _draw_flat_btn(canvas, image, T0_VOL_DN, "−", scale=1.0)
+                    _draw_flat_btn(canvas, image, T0_VOL_UP, "+", scale=1.0)
                     bx, by, bw, bh = T0_VOL_BAR
-                    canvas.draw_rect(bx, by, bw, bh, color=image.Color.from_rgb(20, 32, 50), thickness=-1)
-                    fill_w = int(bw * (spk.volume_pct / 100.0))
-                    if fill_w > 4:
-                        canvas.draw_rect(bx + 2, by + 2, fill_w - 4, bh - 4, color=image.Color.from_rgb(24, 155, 130), thickness=-1)
-                    canvas.draw_rect(bx, by, bw, bh, color=image.Color.from_rgb(70, 190, 200), thickness=2)
-                    _draw_centered(canvas, image, T0_VOL_BAR, f"音量 {spk.volume_pct}%", (245, 252, 255), scale=0.98)
+                    canvas.draw_rect(bx, by, bw, bh, color=_rgb(image, C_CARD), thickness=-1)
+                    canvas.draw_rect(bx, by, bw, bh, color=_rgb(image, C_LINE), thickness=1)
+                    fill_w = max(0, int((bw - 8) * (vol_pct / 100.0)))
+                    if fill_w > 0:
+                        canvas.draw_rect(bx + 4, by + 16, fill_w, bh - 32, color=_rgb(image, C_WHITE), thickness=-1)
 
-                    # 2. 语音触发模式 3 选 1
-                    canvas.draw_string(16, 154, "语音触发模式：", color=image.Color.from_rgb(185, 225, 250), scale=0.80)
-                    for m_id, rect, title, sub in [
-                        ("wake_word", T0_MODE_WAKE, "喊词唤醒(推荐)", "NPU 离线防误触"),
-                        ("tap_talk", T0_MODE_TAP, "点按对讲", "待机绝对静音"),
-                        ("always_on", T0_MODE_OPEN, "常开对话", "安静车内连聊"),
-                    ]:
-                        sel = wk_mode == m_id
-                        _draw_btn(
-                            canvas, image, rect, title, sub,
-                            (60, 235, 175) if sel else (60, 82, 112),
-                            (14, 52, 40) if sel else (18, 28, 44),
-                            title_scale=0.84, sub_scale=0.68,
-                            thickness=3 if sel else 1,
-                        )
+                    # 2. 触发模式 + 立即说话
+                    canvas.draw_string(22, 156, "语音触发模式", color=_rgb(image, C_MUTED), scale=0.74)
+                    _draw_flat_btn(canvas, image, T0_M_WAKE, "喊词唤醒", active=(wk_mode == "wake_word"), scale=0.80)
+                    _draw_flat_btn(canvas, image, T0_M_TAP, "点按对讲", active=(wk_mode == "tap_talk"), scale=0.80)
+                    _draw_flat_btn(canvas, image, T0_M_OPEN, "常开对话", active=(wk_mode == "always_on"), scale=0.80)
 
-                    # 3. 唤醒词快捷勾选 + 自定义提示
-                    cur_preview = " / ".join(wk_words[:4])
-                    canvas.draw_string(16, 250, f"生效唤醒词：{cur_preview}（手机 :8090/settings 可自定义任意词）", color=image.Color.from_rgb(155, 230, 240), scale=0.74)
+                    is_live = wk_status in ("listening", "connecting")
+                    _draw_flat_btn(
+                        canvas, image, T0_TALK_NOW,
+                        "结束对话" if is_live else "立即说话",
+                        fill=(20, 56, 36) if is_live else C_CARD_2,
+                        border=C_OK if is_live else C_LINE_HI,
+                        text_col=(185, 255, 210) if is_live else C_TEXT,
+                        scale=0.80,
+                    )
+
+                    # 3. 唤醒词快捷勾选
                     active_set = set(wk_words)
-                    for w_txt, rect in T0_WORD_BTNS:
-                        sel = w_txt in active_set
-                        _draw_btn(
-                            canvas, image, rect,
-                            ("✓ " if sel else "+ ") + w_txt,
-                            "",
-                            (0, 225, 210) if sel else (65, 88, 118),
-                            (16, 54, 62) if sel else (18, 28, 44),
-                            title_rgb=(240, 255, 255) if sel else (180, 200, 220),
-                            title_scale=0.86,
-                            thickness=3 if sel else 1,
-                        )
+                    cur_str = " / ".join(wk_words[:4])
+                    canvas.draw_string(22, 236, f"唤醒词：{cur_str}（网页 :8090/debug 可输入任意词）", color=_rgb(image, C_MUTED), scale=0.72)
+                    for w_txt, rect in T0_WORDS:
+                        _draw_flat_btn(canvas, image, rect, w_txt, active=(w_txt in active_set), scale=0.82)
 
-                    # 4. 唤醒灵敏度 3 档 + 恢复默认
-                    for thr_val, rect, lbl in [
-                        (0.20, T0_THR_HIGH, "极灵敏 0.20"),
-                        (0.30, T0_THR_STD, "标准 0.30"),
-                        (0.45, T0_THR_STRICT, "防误触 0.45"),
-                    ]:
-                        sel = abs(wk_thr - thr_val) < 0.06
-                        _draw_btn(
-                            canvas, image, rect, lbl, "",
-                            (255, 205, 70) if sel else (65, 88, 118),
-                            (48, 38, 12) if sel else (18, 28, 44),
-                            title_scale=0.80,
-                            thickness=3 if sel else 1,
-                        )
-                    _draw_btn(canvas, image, T0_THR_RESET, "恢复默认团子", "", (120, 175, 225), (18, 30, 48), title_scale=0.78)
+                    # 4. 唤醒灵敏度 + 恢复默认
+                    canvas.draw_string(22, 380, "唤醒灵敏度", color=_rgb(image, C_MUTED), scale=0.74)
+                    _draw_flat_btn(canvas, image, T0_THR_HI, "灵敏 0.20", active=(abs(wk_thr - 0.20) < 0.06), scale=0.78)
+                    _draw_flat_btn(canvas, image, T0_THR_STD, "标准 0.30", active=(abs(wk_thr - 0.30) < 0.06), scale=0.78)
+                    _draw_flat_btn(canvas, image, T0_THR_STR, "严格 0.45", active=(abs(wk_thr - 0.45) < 0.06), scale=0.78)
+                    _draw_flat_btn(canvas, image, T0_RESET, "恢复默认", fill=C_CARD_2, border=C_LINE_HI, text_col=C_TEXT_2, scale=0.78)
 
                 elif active_tab == 1:
-                    _draw_btn(canvas, image, T1_LANDSLIDE, "山体滑坡预警", "红黄爆闪 + 播报", (255, 95, 65), (52, 16, 14), title_scale=0.92, sub_scale=0.74)
-                    _draw_btn(canvas, image, T1_TREE, "路面倒树预警", "远距非标路障", (255, 150, 50), (48, 26, 10), title_scale=0.92, sub_scale=0.74)
-                    _draw_btn(canvas, image, T1_PARKING, "熄火下车清单", "防遗忘 + 待办码", (255, 212, 70), (46, 36, 10), title_scale=0.92, sub_scale=0.74)
-                    _draw_btn(canvas, image, T1_MUSE, "Muse 发消息", "起草后点脸授权", (0, 220, 255), (12, 42, 58), title_scale=0.92, sub_scale=0.74)
-                    _draw_btn(canvas, image, T1_NAV, "导航与加油站", "查沿途服务区", (80, 235, 165), (12, 44, 34), title_scale=0.92, sub_scale=0.74)
-                    _draw_btn(canvas, image, T1_DROWSY, "长途防困醒醒", "冰蓝闪灯提神", (110, 195, 255), (16, 34, 58), title_scale=0.92, sub_scale=0.74)
+                    _draw_flat_btn(canvas, image, T1_LAND, "山体滑坡预警", "红黄爆闪 · 锁定", accent_bar=C_RED, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_TREE, "路面倒树预警", "远距非标路障", accent_bar=C_AMBER, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_PARK, "熄火下车清单", "常带物品 + 待办", accent_bar=C_AMBER, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_MUSE, "Muse 发消息", "点头像免视授权", accent_bar=C_WHITE, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_NAV, "沿途加油站", "高德路线检索", accent_bar=C_OK, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_DROWSY, "长途防困提醒", "冰蓝提神灯效", accent_bar=(90, 175, 240), scale=0.84)
 
-                    _draw_btn(canvas, image, T1_L_ORANGE, "落日橙灯", "", (255, 130, 55), (46, 22, 10), title_scale=0.88)
-                    _draw_btn(canvas, image, T1_L_BLUE, "冰蓝提神", "", (65, 215, 255), (12, 36, 52), title_scale=0.88)
-                    _draw_btn(canvas, image, T1_L_MINT, "薄荷护眼", "", (80, 235, 170), (12, 40, 32), title_scale=0.88)
-                    _draw_btn(canvas, image, T1_L_OFF, "关闭氛围灯", "", (130, 145, 165), (22, 26, 34), title_scale=0.88)
+                    canvas.draw_string(22, 288, "车内氛围灯与警报复位", color=_rgb(image, C_MUTED), scale=0.74)
+                    _draw_flat_btn(canvas, image, T1_L_ORA, "暖橙灯", accent_bar=(232, 122, 48), scale=0.78)
+                    _draw_flat_btn(canvas, image, T1_L_BLU, "冰蓝灯", accent_bar=(65, 165, 245), scale=0.78)
+                    _draw_flat_btn(canvas, image, T1_L_MNT, "薄荷灯", accent_bar=(55, 200, 145), scale=0.78)
+                    _draw_flat_btn(canvas, image, T1_L_OFF, "关灯", scale=0.78)
+                    _draw_flat_btn(canvas, image, T1_CLEAR, "清警报", fill=C_CARD_2, border=C_LINE_HI, scale=0.78)
 
-                    canvas.draw_rect(14, 396, W - 28, 72, color=image.Color.from_rgb(16, 26, 40), thickness=-1)
-                    canvas.draw_rect(14, 396, W - 28, 72, color=image.Color.from_rgb(55, 85, 120), thickness=1)
-                    l1, l2 = _wrap_zh(status_banner, max_chars=28)
-                    canvas.draw_string(26, 406 if l2 else 420, l1, color=image.Color.from_rgb(*status_color), scale=0.86)
-                    if l2:
-                        canvas.draw_string(26, 436, l2, color=image.Color.from_rgb(225, 238, 250), scale=0.82)
+                    canvas.draw_rect(20, 386, W - 40, 1, color=_rgb(image, C_LINE), thickness=-1)
+                    msg_p = panel_toast if now < panel_toast_until and panel_toast else "点击上方卡片可直接演练对应车载能力"
+                    canvas.draw_string(22, 404, _trim_zh(msg_p, 33), color=_rgb(image, C_TEXT_2), scale=0.80)
 
                 elif active_tab == 2:
+                    canvas.draw_string(22, 68, "选择副驾形象", color=_rgb(image, C_MUTED), scale=0.72)
                     for sid, rect in T2_SKINS:
                         is_cur = skin == sid
-                        ac = SKIN_ACCENTS[sid]
-                        _draw_btn(
+                        _draw_flat_btn(
                             canvas, image, rect,
                             SKIN_NAMES_ZH[sid],
-                            "当前使用" if is_cur else "点击切换",
-                            ac if is_cur else (70, 92, 122),
-                            (28, 36, 54) if is_cur else (18, 26, 40),
-                            title_scale=0.90, sub_scale=0.74,
-                            thickness=3 if is_cur else 1,
+                            "当前形象" if is_cur else "切换",
+                            active=is_cur,
+                            accent_bar=None if is_cur else SKIN_ACCENT_BAR[sid],
+                            scale=0.84,
                         )
 
-                    _draw_btn(canvas, image, T2_MOKU, "进入敲木鱼", f"当前功德 +{moku_count}", (255, 210, 65), (46, 36, 10), title_scale=0.90, sub_scale=0.74)
-                    _draw_btn(canvas, image, T2_NORMAL, "恢复正常态", "退出木鱼/警报", (105, 200, 245), (16, 34, 52), title_scale=0.90, sub_scale=0.74)
-                    _draw_btn(canvas, image, T2_CLEAR, "清除警报", "解除路障锁定", (90, 235, 165), (14, 42, 32), title_scale=0.90, sub_scale=0.74)
+                    _draw_flat_btn(canvas, image, T2_MOKU, "进入敲木鱼", f"累计功德 {moku_count}", accent_bar=C_AMBER, scale=0.84)
+                    _draw_flat_btn(canvas, image, T2_NORMAL, "恢复正常待机", "退出木鱼 / 警报", scale=0.84)
+                    _draw_flat_btn(canvas, image, T2_RECONN, "重启语音引擎", "唤醒异常时点此", scale=0.84)
 
-                    canvas.draw_rect(14, 306, 326, 156, color=image.Color.from_rgb(16, 26, 40), thickness=-1)
-                    canvas.draw_rect(14, 306, 326, 156, color=image.Color.from_rgb(55, 85, 118), thickness=1)
-                    canvas.draw_string(26, 318, "星果燃油车 AI 副驾", color=image.Color.from_rgb(0, 225, 210), scale=0.90)
-                    canvas.draw_string(26, 352, f"大屏: {local_ip}:8090/tuanzi", color=image.Color.from_rgb(215, 232, 248), scale=0.74)
-                    canvas.draw_string(26, 382, f"自定义唤醒词: :8090/settings", color=image.Color.from_rgb(215, 232, 248), scale=0.74)
-                    canvas.draw_string(26, 416, f"主唤醒词:「{primary_word}」 | 音量 {spk.volume_pct}%", color=image.Color.from_rgb(140, 220, 175), scale=0.76)
+                    # 底部系统信息 + 安全退出桌面
+                    canvas.draw_rect(20, 308, W - 40, 1, color=_rgb(image, C_LINE), thickness=-1)
+                    canvas.draw_string(22, 326, f"网页控制台：http://{local_ip}:8090/debug", color=_rgb(image, C_TEXT_2), scale=0.78)
+                    canvas.draw_string(22, 356, f"四皮肤大屏：http://{local_ip}:8090/tuanzi", color=_rgb(image, C_MUTED), scale=0.76)
+                    canvas.draw_string(22, 408, f"当前主唤醒词：「{primary_word}」  ·  音量 {vol_pct}%", color=_rgb(image, C_MUTED), scale=0.76)
 
-                    _draw_btn(canvas, image, T2_RECONNECT_O5, "一键重启语音引擎", "唤醒异常时点此", (255, 195, 65), (46, 34, 12), title_scale=0.88, sub_scale=0.72)
                     if now < home_arm_until:
-                        _draw_btn(canvas, image, T2_EXIT_HOME, "再点一次确认退出！", "恢复松果原厂桌面", (255, 110, 55), (68, 22, 12), title_scale=0.88, sub_scale=0.72, thickness=3)
+                        _draw_flat_btn(canvas, image, T2_EXIT, "再点确认退出", fill=(68, 20, 22), border=C_RED, text_col=(255, 215, 215), scale=0.80)
                     else:
-                        _draw_btn(canvas, image, T2_EXIT_HOME, "退出回松果桌面", "连点两次安全返回", (165, 175, 195), (24, 30, 42), title_scale=0.88, sub_scale=0.72)
-
-            if ripple_pos is not None and now < ripple_until:
-                rx, ry = ripple_pos
-                r_prog = 1.0 - (ripple_until - now) / 0.25
-                canvas.draw_circle(rx, ry, int(10 + 24 * r_prog), color=image.Color.from_rgb(235, 248, 255), thickness=2)
+                        _draw_flat_btn(canvas, image, T2_EXIT, "返回原厂桌面", fill=C_CARD_2, border=C_LINE_HI, text_col=C_TEXT_2, scale=0.80)
 
             disp.show(canvas)
             time.sleep(0.045)

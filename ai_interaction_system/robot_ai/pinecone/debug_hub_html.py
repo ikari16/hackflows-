@@ -1,405 +1,345 @@
-"""星果 StarCone · 旗舰级集成调试与控制中心（/debug & /console，手机单手底部浮岛 + 电脑非对称驾驶舱双适配）."""
+"""星果 StarCone · 工业级车端调试与伴侣控制台（/debug & /console）
+设计语言：哑光黑曜石 + 1px 精密分割线 + 纯白高对比交互焦点 + 等宽遥测数据（Polestar / Linear / Teenage Engineering 风格，零廉价霓虹渐变）。
+布局适配：桌面端采用左侧固定导航栏 + 单一聚焦工作区；手机端自动切为底部原生 5 标签栏，单手顺手操作。
+"""
 
 DEBUG_HUB_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#070b14" />
-<title>星果 StarCone · 控制中心</title>
+<meta name="theme-color" content="#0b0c0e" />
+<title>STARCONE · 车端控制台</title>
 <style>
   :root {
-    --bg: #070b14;
-    --card: rgba(17, 24, 39, 0.72);
-    --card-solid: #111827;
-    --card-hi: rgba(26, 36, 56, 0.85);
-    --line: rgba(255, 255, 255, 0.08);
-    --line-hi: rgba(255, 255, 255, 0.16);
-    --text: #f3f7ff;
-    --text-2: #b8c7de;
-    --muted: #7b8fa9;
-    --accent: #00d6c6;
-    --accent-rgb: 0, 214, 198;
-    --skin-rgb: 0, 200, 255;
-    --green: #2ee59d;
-    --amber: #f7b84b;
-    --red: #ff5c5c;
-    --r-xl: 22px;
-    --r-lg: 16px;
-    --r-md: 12px;
-    --shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+    --bg: #0b0c0e;
+    --sidebar: #0f1115;
+    --panel: #14171c;
+    --panel-2: #1b1f26;
+    --panel-hover: #21262f;
+    --line: #232730;
+    --line-strong: #343a46;
+    --text: #f3f5f8;
+    --text-2: #a0a8b8;
+    --text-3: #666f80;
+    --inv-bg: #f3f5f8;
+    --inv-text: #0b0c0e;
+    --ok: #22c55e;
+    --amber: #e69535;
+    --danger: #e5484d;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body {
-    min-height: 100%;
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-    font-size: 14px;
-    line-height: 1.5;
+    height: 100%; background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 14px; line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
-  /* 随皮肤自适应的环境氛围微光背景 */
-  body::before {
-    content: "";
-    position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background:
-      radial-gradient(640px 420px at 14% -4%, rgba(var(--skin-rgb), 0.16), transparent 68%),
-      radial-gradient(560px 400px at 88% 12%, rgba(0, 140, 255, 0.10), transparent 70%),
-      radial-gradient(700px 500px at 50% 100%, rgba(16, 30, 56, 0.65), transparent 75%);
-    transition: background 0.5s ease;
-  }
-
-  /* 通用图标 */
-  svg.ic { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  svg.ic { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
   svg.ic.sm { width: 14px; height: 14px; }
-  svg.ic.lg { width: 18px; height: 18px; }
 
-  /* 顶部毛玻璃导航栏 */
+  /* 整体骨架：桌面端左侧 232px 固定边栏 + 右侧纯净主工作区 */
+  .app { display: flex; min-height: 100vh; }
+
+  .sidebar {
+    width: 232px; flex-shrink: 0;
+    background: var(--sidebar); border-right: 1px solid var(--line);
+    position: sticky; top: 0; height: 100vh;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 18px 14px;
+  }
+  .sb-top { display: flex; flex-direction: column; gap: 20px; }
+  .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px; }
+  .brand-left { display: flex; align-items: center; gap: 9px; }
+  .logo-sq {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: var(--inv-bg); color: var(--inv-text);
+    display: grid; place-items: center; font-weight: 800; font-size: 12px; letter-spacing: -0.5px;
+  }
+  .brand-word { font-size: 13px; font-weight: 700; letter-spacing: 1.2px; }
+  .ver-tag { font-family: var(--mono); font-size: 10px; color: var(--text-3); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
+
+  .dev-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .dev-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
+  .dot.off { background: var(--danger); }
+  .dot.amber { background: var(--amber); }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav-item {
+    width: 100%; display: flex; align-items: center; gap: 10px;
+    padding: 9px 10px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500;
+    cursor: pointer; text-align: left; transition: background 0.14s, color 0.14s;
+  }
+  .nav-item:hover { background: var(--panel); color: var(--text); }
+  .nav-item.active { background: var(--panel-2); color: var(--text); border-color: var(--line); font-weight: 600; }
+
+  .sb-foot {
+    border-top: 1px solid var(--line); padding-top: 12px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .ext-link {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; border-radius: 7px; text-decoration: none;
+    color: var(--text-2); font-size: 12px; transition: background 0.14s, color 0.14s;
+  }
+  .ext-link:hover { background: var(--panel); color: var(--text); }
+
+  /* 手机顶部极简条（仅小屏显示） */
+  .mob-header {
+    display: none; position: sticky; top: 0; z-index: 30;
+    background: rgba(11, 12, 14, 0.92); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line); padding: 10px 14px;
+    align-items: center; justify-content: space-between;
+  }
+
+  /* 主内容区域 */
+  .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .topbar {
-    position: sticky; top: 0; z-index: 40;
-    background: rgba(7, 11, 20, 0.78);
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(11, 12, 14, 0.88); backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--line);
+    padding: 12px 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   }
-  .topbar-in {
-    max-width: 1160px; margin: 0 auto; padding: 11px 18px;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand-mark {
-    width: 30px; height: 30px; border-radius: 10px;
-    background: linear-gradient(135deg, rgba(var(--skin-rgb), 0.95), rgba(0, 128, 255, 0.85));
-    display: grid; place-items: center; color: #051018; font-weight: 800; font-size: 14px;
-    box-shadow: 0 4px 16px rgba(var(--skin-rgb), 0.35);
-    transition: background 0.35s ease, box-shadow 0.35s ease;
-  }
-  .brand-txt { display: flex; flex-direction: column; line-height: 1.15; }
-  .brand-name { font-size: 15px; font-weight: 700; letter-spacing: 0.2px; }
-  .brand-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); display: inline-block; }
-  .status-dot.off { background: var(--red); box-shadow: none; }
+  .page-hd { font-size: 15px; font-weight: 600; letter-spacing: 0.1px; }
+  .top-telemetry { display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--text-2); }
+  .tm-item { display: inline-flex; align-items: center; gap: 6px; }
+  .tm-k { color: var(--text-3); }
+  .tm-v { color: var(--text); font-weight: 500; }
 
-  .top-right { display: flex; align-items: center; gap: 8px; }
-  .status-badge {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
-    background: rgba(255,255,255,0.05); border: 1px solid var(--line); color: var(--text-2);
-    white-space: nowrap;
+  .stage {
+    width: 100%; max-width: 960px; margin: 0 auto;
+    padding: 24px 28px 40px;
+    display: flex; flex-direction: column; gap: 20px;
   }
-  .status-badge.live { background: rgba(46,229,157,0.12); border-color: rgba(46,229,157,0.38); color: #8affce; }
-  .status-badge.amber { background: rgba(247,184,75,0.13); border-color: rgba(247,184,75,0.42); color: #ffe09e; }
-  .status-badge.warn { background: rgba(255,92,92,0.16); border-color: rgba(255,92,92,0.45); color: #ffb3b3; }
-  .pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulseDot 1.8s infinite; }
-  @keyframes pulseDot { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
 
-  .top-link {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 6px 11px; border-radius: 10px; font-size: 12px; font-weight: 500;
-    color: var(--text-2); text-decoration: none;
-    background: rgba(255,255,255,0.045); border: 1px solid var(--line);
-    transition: all 0.16s ease;
+  /* 全局置顶提示条（高危路障 / Muse 待审批） */
+  .alert-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 16px; border-radius: 10px; font-size: 13px;
   }
-  .top-link:hover { background: rgba(255,255,255,0.1); color: #fff; border-color: var(--line-hi); }
+  .alert-bar.hazard { display: flex; background: rgba(229,72,77,0.12); border: 1px solid rgba(229,72,77,0.45); color: #ffd4d5; }
+  .alert-bar.muse { display: flex; background: rgba(230,149,53,0.11); border: 1px solid rgba(230,149,53,0.42); color: #ffe5c2; }
 
-  /* 紧急路障 / Muse 授权置顶横幅 */
-  .banner-wrap { max-width: 1160px; margin: 12px auto 0; padding: 0 18px; display: none; }
-  .banner {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    padding: 12px 16px; border-radius: var(--r-lg); font-size: 13px; font-weight: 600;
-    backdrop-filter: blur(12px);
-  }
-  .banner.hazard { background: linear-gradient(90deg, rgba(255,66,54,0.22), rgba(255,130,40,0.14)); border: 1px solid rgba(255,92,92,0.55); color: #ffdad6; }
-  .banner.muse { background: linear-gradient(90deg, rgba(0,214,198,0.18), rgba(0,145,255,0.12)); border: 1px solid rgba(0,214,198,0.48); color: #cffffb; }
+  /* 页面视图切换 */
+  .view { display: none; flex-direction: column; gap: 18px; }
+  .view.active { display: flex; }
 
-  /* 桌面非对称驾驶舱布局：左 368px 实机互动主卡 + 右 1fr 调试工作区 */
-  .shell {
-    max-width: 1160px; margin: 0 auto; padding: 18px 18px 34px;
-    display: grid; grid-template-columns: 368px minmax(0, 1fr); gap: 18px; align-items: start;
-  }
-  .col-left { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 14px; }
-  .col-right { display: flex; flex-direction: column; gap: 14px; }
-
-  /* 卡片质感 */
-  .card {
-    background: var(--card);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid var(--line);
-    border-radius: var(--r-xl);
-    padding: 18px;
-    box-shadow: var(--shadow);
-    display: flex; flex-direction: column; gap: 15px;
-  }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .card-title-wrap { display: flex; align-items: center; gap: 9px; }
-  .card-ico {
-    width: 30px; height: 30px; border-radius: 9px;
-    background: rgba(var(--accent-rgb), 0.12); border: 1px solid rgba(var(--accent-rgb), 0.25);
-    color: var(--accent); display: grid; place-items: center;
-  }
-  .card-title { font-size: 15px; font-weight: 700; letter-spacing: 0.1px; }
-  .card-meta { font-size: 12px; color: var(--muted); }
-
-  /* 左卡：实时团子头像舞台 */
-  .hero-stage {
-    position: relative;
-    border-radius: var(--r-lg);
-    padding: 16px 14px 14px;
-    background: radial-gradient(circle at 50% 34%, rgba(var(--skin-rgb), 0.17) 0%, rgba(8, 12, 22, 0.92) 72%);
-    border: 1px solid rgba(var(--skin-rgb), 0.26);
-    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  /* 基础结构组件：简洁、克制、强秩序 */
+  .section {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
     overflow: hidden;
   }
-  .avatar-ring {
-    position: relative; width: 132px; height: 132px; border-radius: 50%;
-    padding: 4px;
-    background: conic-gradient(from 180deg, rgba(var(--skin-rgb), 0.95), rgba(255,255,255,0.18), rgba(var(--skin-rgb), 0.85));
-    box-shadow: 0 0 32px rgba(var(--skin-rgb), 0.30);
-    cursor: pointer; transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  .sec-hd {
+    padding: 13px 16px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
   }
-  .avatar-ring:active { transform: scale(0.94); }
-  .avatar-ring.bounce { animation: mokuBounce 0.34s ease; }
-  @keyframes mokuBounce { 0% { transform: scale(1); } 40% { transform: scale(0.91) translateY(5px); } 100% { transform: scale(1); } }
-  .avatar-inner {
-    width: 100%; height: 100%; border-radius: 50%; background: #04070d;
-    overflow: hidden; display: grid; place-items: center;
-  }
-  .avatar-inner img { width: 126%; height: 126%; object-fit: cover; object-position: center 46%; display: block; }
-  .hero-state-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: center; }
-  .hero-name { font-size: 16px; font-weight: 700; }
-  .hero-tag {
-    font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
-    background: rgba(var(--skin-rgb), 0.16); color: rgb(var(--skin-rgb));
-    border: 1px solid rgba(var(--skin-rgb), 0.32);
-  }
-  .hero-sub {
-    font-size: 12px; color: var(--text-2); text-align: center;
-    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.06);
-    padding: 7px 12px; border-radius: 11px; width: 100%;
-    min-height: 36px; display: flex; align-items: center; justify-content: center;
-  }
+  .sec-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .sec-note { font-size: 12px; color: var(--text-3); }
+  .sec-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 
-  /* 4 皮肤头像选择条 */
-  .skin-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .skin-opt {
-    display: flex; flex-direction: column; align-items: center; gap: 5px;
-    padding: 8px 4px; border-radius: 13px; cursor: pointer;
-    background: rgba(255,255,255,0.03); border: 1px solid var(--line);
-    color: var(--text-2); font-size: 11px; font-weight: 600;
-    transition: all 0.18s ease;
+  /* 设置行（类似 Linear / Apple 系统设置） */
+  .set-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 13px 16px; border-bottom: 1px solid var(--line);
   }
-  .skin-opt:hover { background: rgba(255,255,255,0.07); border-color: var(--line-hi); }
-  .skin-opt.active {
-    background: rgba(var(--skin-rgb), 0.14);
-    border-color: rgba(var(--skin-rgb), 0.75);
-    color: #fff;
-    box-shadow: 0 4px 16px rgba(var(--skin-rgb), 0.18);
-  }
-  .skin-thumb { width: 38px; height: 38px; border-radius: 50%; overflow: hidden; background: #05080f; border: 1.5px solid rgba(255,255,255,0.14); }
-  .skin-thumb img { width: 132%; height: 132%; object-fit: cover; margin: -16% 0 0 -16%; display: block; }
+  .set-row:last-child { border-bottom: none; }
+  .set-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .set-k { font-size: 13.5px; font-weight: 500; color: var(--text); }
+  .set-d { font-size: 12px; color: var(--text-3); }
+  .set-ctrl { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
-  /* 主按钮 & 精致按钮体系 */
+  /* 指标卡片行（4 等分专业仪表） */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 13px 14px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .kpi-k { font-size: 11.5px; color: var(--text-3); }
+  .kpi-v { font-size: 18px; font-weight: 600; letter-spacing: -0.3px; display: flex; align-items: center; gap: 6px; }
+  .kpi-s { font-size: 11px; color: var(--text-3); }
+
+  /* 总览：左侧小巧实机画面监视器 + 右侧主控面板 */
+  .overview-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: stretch; }
+  .monitor {
+    background: #050608; border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  }
+  .mon-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-3); font-family: var(--mono); }
+  .mon-screen {
+    width: 100%; aspect-ratio: 4 / 3; border-radius: 8px;
+    background: #000; border: 1px solid #1d2129;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    position: relative; overflow: hidden; cursor: pointer;
+  }
+  .mon-screen img { width: 64%; height: auto; object-fit: contain; transition: transform 0.2s ease; }
+  .mon-screen.bounce img { transform: scale(0.92) translateY(5px); }
+  .mon-hud {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: rgba(11,12,14,0.88); border-top: 1px solid #1e222a;
+    padding: 6px 10px; font-size: 11px; color: var(--text-2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+  }
+  .mon-sub { font-size: 12px; color: var(--text-2); line-height: 1.45; min-height: 34px; }
+
+  /* 按钮体系：克制高级（纯白实心为主操作，深灰 1px 描边为次操作） */
   button {
-    appearance: none; font-family: inherit; font-size: 13px; font-weight: 600;
-    color: var(--text); background: rgba(255,255,255,0.055);
-    border: 1px solid var(--line); border-radius: var(--r-md);
-    padding: 9px 13px; min-height: 40px; cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-    transition: all 0.16s ease;
+    appearance: none; font-family: inherit; font-size: 13px; font-weight: 500;
+    color: var(--text); background: var(--panel-2); border: 1px solid var(--line-strong);
+    border-radius: 8px; padding: 8px 13px; min-height: 36px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    transition: background 0.14s, border-color 0.14s, opacity 0.14s;
   }
-  button:hover { background: rgba(255,255,255,0.10); border-color: var(--line-hi); }
-  button:active { transform: scale(0.97); }
-  button.btn-hero {
-    width: 100%; min-height: 46px; border-radius: 14px; font-size: 14px;
-    background: linear-gradient(135deg, #00c9ba, #0088e8);
-    border: none; color: #03131b; font-weight: 700;
-    box-shadow: 0 8px 24px rgba(0, 180, 210, 0.28);
-  }
-  button.btn-hero:hover { filter: brightness(1.06); }
-  button.btn-hero.listening {
-    background: linear-gradient(135deg, #2ee59d, #0db87c);
-    box-shadow: 0 8px 24px rgba(46, 229, 157, 0.34);
-  }
-  button.btn-primary { background: linear-gradient(135deg, #0e86e8, #0066cc); border-color: rgba(95,180,255,0.45); color: #fff; }
-  button.btn-gold { background: rgba(247,184,75,0.13); border-color: rgba(247,184,75,0.38); color: #ffe19c; }
-  button.btn-gold:hover { background: rgba(247,184,75,0.22); }
-  button.btn-ok { background: rgba(46,229,157,0.13); border-color: rgba(46,229,157,0.38); color: #a8ffda; }
-  button.btn-danger { background: rgba(255,92,92,0.13); border-color: rgba(255,92,92,0.40); color: #ffc0bd; }
-  button.btn-danger:hover { background: rgba(255,92,92,0.22); }
-  button.btn-ghost { background: transparent; border-color: var(--line); color: var(--text-2); }
-  button.sm { min-height: 32px; padding: 5px 10px; font-size: 12px; border-radius: 9px; }
+  button:hover { background: var(--panel-hover); border-color: #485060; }
+  button:active { opacity: 0.85; }
+  button.primary { background: var(--inv-bg); color: var(--inv-text); border-color: var(--inv-bg); font-weight: 600; }
+  button.primary:hover { background: #ffffff; border-color: #ffffff; }
+  button.ok { background: rgba(34,197,94,0.14); color: #86efac; border-color: rgba(34,197,94,0.42); font-weight: 600; }
+  button.amber { background: rgba(230,149,53,0.14); color: #fbd38d; border-color: rgba(230,149,53,0.42); font-weight: 600; }
+  button.danger { background: rgba(229,72,77,0.14); color: #fca5a5; border-color: rgba(229,72,77,0.42); font-weight: 600; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--text-2); }
+  button.ghost:hover { color: var(--text); border-color: var(--line-strong); }
+  button.sm { min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 6px; }
 
-  /* Apple 风格分段滑槽控件 */
+  /* 分段控制器 */
   .seg {
-    display: grid; gap: 4px; padding: 4px;
-    background: rgba(6, 10, 18, 0.72); border: 1px solid var(--line); border-radius: 13px;
+    display: inline-flex; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 3px; gap: 2px;
   }
-  .seg.c3 { grid-template-columns: repeat(3, 1fr); }
   .seg button {
-    min-height: 34px; padding: 6px 8px; border-radius: 9px;
-    background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 12px;
+    min-height: 28px; padding: 4px 11px; border: none; background: transparent;
+    color: var(--text-3); font-size: 12px; border-radius: 6px;
   }
   .seg button:hover { color: var(--text); }
-  .seg button.active {
-    background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.14);
-    color: #fff; box-shadow: 0 2px 10px rgba(0,0,0,0.28);
-  }
+  .seg button.active { background: var(--inv-bg); color: var(--inv-text); font-weight: 600; }
 
-  /* 精致滑条（音量 / 倾角） */
-  .range-card {
-    background: rgba(6, 10, 18, 0.56); border: 1px solid var(--line);
-    border-radius: 14px; padding: 11px 13px; display: flex; flex-direction: column; gap: 8px;
+  /* 皮肤紧凑横向选择项 */
+  .skin-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .skin-btn {
+    padding: 8px 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text-2);
+    font-size: 12.5px; font-weight: 500; transition: all 0.14s;
   }
-  .range-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--text-2); }
-  .range-val { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .skin-btn:hover { border-color: var(--line-strong); color: var(--text); }
+  .skin-btn.active { border-color: var(--inv-bg); background: var(--panel-2); color: var(--text); font-weight: 600; }
+  .skin-btn img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; background: #000; border: 1px solid var(--line); flex-shrink: 0; }
+
+  /* 表单控件 */
+  input[type="text"], input[type="password"], select {
+    width: 100%; min-height: 36px; padding: 7px 11px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: var(--bg); color: var(--text);
+    font-family: inherit; font-size: 13px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--inv-bg); }
   input[type="range"] {
-    -webkit-appearance: none; appearance: none; width: 100%; height: 6px;
-    border-radius: 999px; background: rgba(255,255,255,0.12); outline: none; cursor: pointer;
+    -webkit-appearance: none; appearance: none; width: 100%; height: 4px;
+    border-radius: 999px; background: var(--line-strong); outline: none; cursor: pointer;
   }
   input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
-    background: #fff; border: 2.5px solid var(--accent);
-    box-shadow: 0 2px 10px rgba(0,214,198,0.45); cursor: pointer;
+    -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--inv-bg); border: 2px solid var(--bg); cursor: pointer;
   }
 
-  /* 氛围灯色球 */
-  .orb-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .orb-group { display: flex; align-items: center; gap: 10px; }
-  .orb {
-    width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 50%;
-    border: 2px solid rgba(255,255,255,0.22); position: relative;
-  }
-  .orb.orange { background: radial-gradient(circle at 35% 35%, #ffbd70, #ff621f); box-shadow: 0 0 14px rgba(255,110,40,0.45); }
-  .orb.blue { background: radial-gradient(circle at 35% 35%, #9bf2ff, #0099ff); box-shadow: 0 0 14px rgba(0,195,255,0.45); }
-  .orb.mint { background: radial-gradient(circle at 35% 35%, #a8ffda, #00c482); box-shadow: 0 0 14px rgba(0,220,150,0.42); }
-  .orb.off { background: #1a2232; box-shadow: none; color: var(--muted); }
-
-  /* 输入框与标签 */
-  .lbl { font-size: 12px; color: var(--muted); margin-bottom: 6px; display: block; font-weight: 500; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .wrap { display: flex; flex-wrap: wrap; gap: 7px; }
+  .lbl { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
 
-  input[type="text"], input[type="password"], select {
-    width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 11px;
-    border: 1px solid var(--line); background: rgba(6, 10, 18, 0.72);
-    color: var(--text); font-size: 13px; font-family: inherit; outline: none;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  /* 唤醒词标签 */
+  .tag {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 10px; border-radius: 7px; font-size: 12.5px;
+    background: var(--bg); border: 1px solid var(--line-strong); color: var(--text);
   }
-  input:focus, select:focus { border-color: rgba(var(--accent-rgb), 0.75); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.14); }
+  .tag .py { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .tag a { color: var(--text-3); text-decoration: none; font-size: 14px; line-height: 1; }
+  .tag a:hover { color: var(--danger); }
 
-  /* 唤醒词胶囊 */
-  .chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
-    background: rgba(var(--accent-rgb), 0.10); border: 1px solid rgba(var(--accent-rgb), 0.34); color: #e8fffe;
+  /* 灯光色点（哑光克制） */
+  .swatch {
+    width: 24px; height: 24px; min-height: 24px; padding: 0; border-radius: 50%;
+    border: 1.5px solid rgba(255,255,255,0.22);
   }
-  .chip .py { font-size: 11px; font-weight: 400; color: #8ad8f8; font-family: ui-monospace, monospace; }
-  .chip .x {
-    width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
-    background: rgba(255,255,255,0.08); color: #ffb3ad; text-decoration: none; font-size: 12px; line-height: 1;
-  }
-  .chip .x:hover { background: rgba(255,92,92,0.35); color: #fff; }
-  .quick-chip {
-    padding: 4px 10px; min-height: 28px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
-    background: rgba(255,255,255,0.04); border: 1px solid var(--line); color: var(--text-2);
-  }
-  .quick-chip:hover { border-color: var(--accent); color: #fff; }
+  .swatch.s-orange { background: #e87a30; }
+  .swatch.s-blue { background: #3b9eff; }
+  .swatch.s-mint { background: #34c78e; }
+  .swatch.s-off { background: #1c2028; color: var(--text-3); font-size: 11px; }
 
-  /* 场景演练卡片按钮（图标+标题+副标题） */
-  .tile {
-    display: flex; align-items: center; gap: 10px; text-align: left; justify-content: flex-start;
-    padding: 11px 12px; min-height: 54px; border-radius: 13px;
-    background: rgba(255,255,255,0.038); border: 1px solid var(--line);
+  /* Muse 手机联调步骤卡 */
+  .bridge-box {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 13px 14px; display: flex; flex-direction: column; gap: 10px;
   }
-  .tile:hover { background: rgba(255,255,255,0.08); border-color: var(--line-hi); }
-  .tile-ico {
-    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0;
-    background: rgba(255,255,255,0.07); color: var(--text);
+  .bridge-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; }
+  .bridge-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bridge-links a {
+    display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+    padding: 7px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+    background: var(--panel-2); border: 1px solid var(--line-strong); color: var(--text);
   }
-  .tile.t-red .tile-ico { background: rgba(255,92,92,0.16); color: #ff8a82; }
-  .tile.t-amber .tile-ico { background: rgba(247,184,75,0.16); color: #ffd075; }
-  .tile.t-cyan .tile-ico { background: rgba(0,214,198,0.15); color: #5ef2e6; }
-  .tile.t-green .tile-ico { background: rgba(46,229,157,0.15); color: #67f5bd; }
-  .tile-txt { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-  .tile-t { font-size: 13px; font-weight: 600; color: var(--text); }
-  .tile-s { font-size: 11px; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bridge-links a:hover { border-color: var(--inv-bg); }
 
-  /* 折叠抽屉（高级设置不占主视觉） */
-  details.drawer {
-    background: rgba(6, 10, 18, 0.52); border: 1px solid var(--line); border-radius: 14px; padding: 11px 13px;
+  /* 结构化事件表 */
+  .log-table { font-family: var(--mono); font-size: 12px; max-height: 240px; overflow-y: auto; }
+  .log-tr {
+    display: grid; grid-template-columns: 72px 86px minmax(0, 1fr); gap: 10px;
+    padding: 8px 14px; border-bottom: 1px solid var(--line); align-items: baseline;
   }
-  details.drawer summary {
-    list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
-    font-size: 13px; font-weight: 600; color: var(--text-2);
-  }
-  details.drawer summary::-webkit-details-marker { display: none; }
-  details.drawer[open] summary { margin-bottom: 12px; color: #fff; }
-
-  /* 简洁时间线日志 */
-  .timeline {
-    background: rgba(6, 10, 18, 0.65); border: 1px solid var(--line); border-radius: 13px;
-    padding: 10px 12px; max-height: 175px; overflow-y: auto;
-    display: flex; flex-direction: column; gap: 8px; font-size: 12px;
-  }
-  .tl-item { display: flex; align-items: flex-start; gap: 8px; color: var(--text-2); }
-  .tl-time { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); flex-shrink: 0; margin-top: 1px; }
-  .tl-tag { font-size: 11px; font-weight: 600; color: var(--accent); flex-shrink: 0; }
+  .log-tr:last-child { border-bottom: none; }
+  .log-t { color: var(--text-3); }
+  .log-tag { color: var(--text); font-weight: 600; }
+  .log-msg { color: var(--text-2); font-family: var(--sans); word-break: break-word; }
   .raw-pre {
-    display: none; background: #050810; border: 1px solid var(--line); border-radius: 13px;
-    padding: 10px 12px; font-family: ui-monospace, monospace; font-size: 11px; color: #9ad2ff;
-    max-height: 175px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    display: none; padding: 14px; background: #08090c;
+    font-family: var(--mono); font-size: 11.5px; color: #a7c5eb;
+    max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all;
   }
 
-  /* 悬浮胶囊轻提示 */
+  /* 轻提示 Toast */
   .toast {
-    position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-6px); z-index: 80;
-    padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    background: rgba(13, 45, 38, 0.94); border: 1px solid rgba(46,229,157,0.48); color: #c7ffe7;
-    backdrop-filter: blur(12px); box-shadow: 0 12px 32px rgba(0,0,0,0.45);
-    opacity: 0; pointer-events: none; transition: all 0.2s ease; max-width: 90vw; text-align: center;
+    position: fixed; bottom: 24px; right: 24px; z-index: 90;
+    padding: 9px 15px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+    background: var(--inv-bg); color: var(--inv-text);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    opacity: 0; transform: translateY(8px); pointer-events: none; transition: all 0.18s ease;
   }
-  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  .toast.err { background: rgba(66, 18, 22, 0.95); border-color: rgba(255,92,92,0.55); color: #ffc6c2; }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.err { background: var(--danger); color: #fff; }
 
-  /* 手机端悬浮玻璃底栏 */
-  .dock-wrap {
+  /* 手机底部原生标签栏 */
+  .mob-nav {
     display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
-    background: linear-gradient(to top, rgba(7,11,20,0.96) 65%, transparent);
-    pointer-events: none;
+    background: rgba(15, 17, 21, 0.96); backdrop-filter: blur(14px);
+    border-top: 1px solid var(--line);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    grid-template-columns: repeat(5, 1fr); gap: 2px;
   }
-  .dock {
-    pointer-events: auto; max-width: 440px; margin: 0 auto;
-    background: rgba(17, 25, 41, 0.90); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255,255,255,0.11); border-radius: 20px; padding: 5px;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
-    box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+  .mob-nav button {
+    flex-direction: column; gap: 3px; min-height: 46px; padding: 5px 2px;
+    background: transparent; border: none; border-radius: 8px;
+    color: var(--text-3); font-size: 10.5px; font-weight: 500;
   }
-  .dock-btn {
-    flex-direction: column; gap: 3px; min-height: 48px; padding: 6px 4px;
-    border-radius: 15px; background: transparent; border: none; color: var(--muted); font-size: 11px; font-weight: 600;
-  }
-  .dock-btn.active { background: rgba(var(--accent-rgb), 0.16); color: var(--accent); }
+  .mob-nav button.active { color: var(--text); font-weight: 600; background: var(--panel-2); }
 
-  /* 手机响应式适配 (< 900px) */
-  @media (max-width: 900px) {
-    .topbar-in { padding: 9px 12px; }
-    .brand-sub, .top-link.hide-sm { display: none; }
-    .shell {
-      grid-template-columns: 1fr;
-      padding: 12px 12px calc(86px + env(safe-area-inset-bottom));
-      gap: 12px;
-    }
-    .col-left { position: static; }
-    .dock-wrap { display: block; }
-    [data-pane] { display: none; }
-    [data-pane].mob-on { display: flex; }
-    .card { padding: 15px; border-radius: 18px; }
-    .avatar-ring { width: 112px; height: 112px; }
+  @media (max-width: 860px) {
+    .sidebar, .topbar { display: none; }
+    .mob-header { display: flex; }
+    .mob-nav { display: grid; }
+    .stage { padding: 14px 12px calc(76px + env(safe-area-inset-bottom)); gap: 14px; }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .overview-grid, .g2, .g3 { grid-template-columns: 1fr; }
+    .skin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .set-row { flex-direction: column; align-items: stretch; gap: 10px; }
+    .set-ctrl { justify-content: flex-start; flex-wrap: wrap; }
+    .toast { right: auto; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); transform: translate(-50%, 8px); }
+    .toast.show { transform: translate(-50%, 0); }
   }
 </style>
 </head>
@@ -407,343 +347,430 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
 
 <div class="toast" id="toast"></div>
 
-<header class="topbar">
-  <div class="topbar-in">
-    <div class="brand">
-      <div class="brand-mark">星</div>
-      <div class="brand-txt">
-        <span class="brand-name">星果 StarCone</span>
-        <span class="brand-sub"><span class="status-dot" id="connDot"></span><span id="connTxt">松果 CAM 实时在线</span></span>
-      </div>
-    </div>
-    <div class="top-right">
-      <span class="status-badge live" id="topWakeBadge"><span class="pulse"></span><span id="topWakeTxt">喊「团子」</span></span>
-      <span class="status-badge" id="topLoadBadge">平稳</span>
-      <a class="top-link" href="/tuanzi">
-        <svg class="ic sm" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/></svg>
-        大屏
-      </a>
-      <a class="top-link hide-sm" href="/settings">完整设置</a>
-      <a class="top-link hide-sm" href="/journal">手账</a>
-    </div>
-  </div>
-</header>
-
-<div class="banner-wrap" id="bannerWrap"></div>
-
-<div class="shell">
-  <!-- 左侧栏（手机端为第 1 页「控屏」）：实时机器人状态 + 皮肤 + 音量 + 氛围灯 + 快捷指令 -->
-  <div class="col-left mob-on" data-pane="home">
-    <section class="card">
-      <div class="hero-stage">
-        <div class="avatar-ring" id="avatarRing" title="点我摸头 / 敲木鱼" onclick="onAvatarClick()">
-          <div class="avatar-inner">
-            <img id="avatarImg" src="/assets/skins/tuanzi/idle.png" alt="星果表情" />
-          </div>
+<div class="app">
+  <!-- 桌面固定左侧栏 -->
+  <aside class="sidebar">
+    <div class="sb-top">
+      <div class="brand">
+        <div class="brand-left">
+          <div class="logo-sq">SC</div>
+          <span class="brand-word">STARCONE</span>
         </div>
-        <div class="hero-state-row">
-          <span class="hero-name" id="heroName">团子</span>
-          <span class="hero-tag" id="heroState">待机</span>
-          <span class="hero-tag" id="heroMerit" style="display:none;background:rgba(247,184,75,0.16);color:#ffd578;border-color:rgba(247,184,75,0.4);">功德 +0</span>
-        </div>
-        <div class="hero-sub" id="heroSub">喊「团子」即可唤醒语音，或轻点头像互动</div>
+        <span class="ver-tag">V2.0</span>
       </div>
 
-      <!-- 主互动区 -->
-      <button class="btn-hero" id="heroWakeBtn" onclick="toggleWakeBtn()">
-        <svg class="ic lg" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-        <span id="heroWakeLbl">立即手动唤醒语音</span>
-      </button>
+      <div class="dev-card">
+        <div class="dev-row">
+          <span><span class="dot" id="sbDot"></span><strong id="sbConn">在线</strong></span>
+          <span class="mono" style="color:var(--text-3);font-size:11px;" id="sbHost">PineCam</span>
+        </div>
+        <div class="dev-row" style="color:var(--text-2);">
+          <span>语音状态</span>
+          <span id="sbWake" style="color:var(--text);">喊「团子」</span>
+        </div>
+      </div>
 
-      <div class="g2">
-        <button class="btn-gold" id="btnMoku" onclick="knockMoku()">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
-          <span id="mokuLbl">敲木鱼</span>
+      <nav class="nav" id="deskNav">
+        <button class="nav-item active" data-v="overview" onclick="goView('overview')">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          总览控制
         </button>
-        <button onclick="sensor('touch', {pressed:true}, '摸头杀')">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
-          <span>摸头杀</span>
+        <button class="nav-item" data-v="voice" onclick="goView('voice')">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          语音与唤醒词
         </button>
+        <button class="nav-item" data-v="muse" onclick="goView('muse')">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          Muse 手机联动
+        </button>
+        <button class="nav-item" data-v="vehicle" onclick="goView('vehicle')">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+          车载安全演练
+        </button>
+        <button class="nav-item" data-v="system" onclick="goView('system')">
+          <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          系统与日志
+        </button>
+      </nav>
+    </div>
+
+    <div class="sb-foot">
+      <a class="ext-link" href="/tuanzi"><span>四皮肤纯享大屏</span><span class="mono">↗</span></a>
+      <a class="ext-link" href="/settings"><span>完整配置清单</span><span class="mono">↗</span></a>
+      <a class="ext-link" href="/journal"><span>今日出行手账</span><span class="mono">↗</span></a>
+    </div>
+  </aside>
+
+  <div class="content">
+    <!-- 手机顶部栏 -->
+    <header class="mob-header">
+      <div class="brand-left">
+        <div class="logo-sq">SC</div>
+        <span class="brand-word">STARCONE</span>
       </div>
-
-      <!-- 四皮肤带真实头像缩略图直选 -->
-      <div>
-        <span class="lbl">形象皮肤（同步松果 2.4 寸屏）</span>
-        <div class="skin-strip" id="skinStrip">
-          <div class="skin-opt active" data-skin="tuanzi" onclick="setSkin('tuanzi')">
-            <div class="skin-thumb"><img src="/assets/skins/tuanzi/idle.png" alt="团子" /></div>
-            <span>团子</span>
-          </div>
-          <div class="skin-opt" data-skin="thanos" onclick="setSkin('thanos')">
-            <div class="skin-thumb"><img src="/assets/skins/thanos/idle.png" alt="灭霸" /></div>
-            <span>紫金灭霸</span>
-          </div>
-          <div class="skin-opt" data-skin="naiwa" onclick="setSkin('naiwa')">
-            <div class="skin-thumb"><img src="/assets/skins/naiwa/idle.png" alt="奶蛙" /></div>
-            <span>抽象奶蛙</span>
-          </div>
-          <div class="skin-opt" data-skin="taffy" onclick="setSkin('taffy')">
-            <div class="skin-thumb"><img src="/assets/skins/taffy/idle.png" alt="塔菲" /></div>
-            <span>永雏塔菲</span>
-          </div>
-        </div>
+      <div class="row" style="gap:10px;">
+        <span style="font-size:12px;color:var(--text-2);"><span class="dot" id="mobDot"></span><span id="mobWake">喊「团子」</span></span>
+        <a href="/tuanzi" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 9px;border-radius:6px;">大屏</a>
       </div>
+    </header>
 
-      <!-- 硬件扬声器音量 + 氛围灯色球 -->
-      <div class="range-card">
-        <div class="range-head">
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-            <svg class="ic sm" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-            松果硬件扬声器音量
-          </span>
-          <span class="range-val" id="volVal">80%</span>
-        </div>
-        <input type="range" id="volRange" min="0" max="100" step="5" value="80" oninput="onVolInput(this.value)" onchange="applyVol(this.value)" />
+    <!-- 桌面顶栏 -->
+    <header class="topbar">
+      <div class="page-hd" id="pageTitle">总览控制</div>
+      <div class="top-telemetry">
+        <span class="tm-item"><span class="tm-k">形象</span><span class="tm-v" id="tmSkin">团子</span></span>
+        <span class="tm-item"><span class="tm-k">状态</span><span class="tm-v" id="tmState">待机</span></span>
+        <span class="tm-item"><span class="tm-k">负荷</span><span class="tm-v" id="tmLoad">平稳</span></span>
+        <span class="tm-item"><span class="tm-k">音量</span><span class="tm-v mono" id="tmVol">80%</span></span>
       </div>
+    </header>
 
-      <div class="orb-row">
-        <span style="font-size:12px;color:var(--muted);font-weight:500;">车内氛围灯</span>
-        <div class="orb-group">
-          <button class="orb orange" title="落日橙呼吸灯" onclick="setLight('breathe','落日橙',72)"></button>
-          <button class="orb blue" title="冰蓝提神灯" onclick="setLight('solid','冰蓝',82)"></button>
-          <button class="orb mint" title="薄荷绿护眼灯" onclick="setLight('breathe','薄荷绿',65)"></button>
-          <button class="orb off" title="关闭氛围灯" onclick="setLight('off','#000000',0)">
-            <svg class="ic sm" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-          </button>
-        </div>
-      </div>
+    <main class="stage">
+      <!-- 动态警报 / Muse 待授权置顶条 -->
+      <div class="alert-bar" id="alertBar"></div>
 
-      <!-- 快捷指令发送框 + 快捷提示词 -->
-      <div>
-        <div class="row">
-          <input type="text" id="cmdInput" placeholder="输入文本指令直接测试副驾..." onkeydown="if(event.key==='Enter')sendCmd()" />
-          <button class="btn-primary" onclick="sendCmd()">发送</button>
-        </div>
-        <div class="wrap" style="margin-top:8px;">
-          <button class="quick-chip" onclick="quickText('导航去杭州')">导航去杭州</button>
-          <button class="quick-chip" onclick="quickText('我把合同放后备箱了')">后备箱记合同</button>
-          <button class="quick-chip" onclick="quickText('帮我给家人发个消息说正在回家')">给家人报平安</button>
-          <button class="quick-chip" id="exitMokuQuick" style="display:none;" onclick="doPost('/api/v1/moku/exit',{synthesize_audio:false},'退出木鱼')">退出木鱼</button>
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <!-- 右侧工作区（桌面全展示，手机按底部标签分页） -->
-  <div class="col-right">
-
-    <!-- 模块 A：语音唤醒词工作台 -->
-    <section class="card" data-pane="wake">
-      <div class="card-head">
-        <div class="card-title-wrap">
-          <div class="card-ico">
-            <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+      <!-- ==================== 视图 1：总览控制 ==================== -->
+      <div class="view active" id="v-overview">
+        <div class="kpi-grid">
+          <div class="kpi">
+            <span class="kpi-k">语音通道</span>
+            <span class="kpi-v" id="kpiWake">喊「团子」</span>
+            <span class="kpi-s" id="kpiWakeSub">NPU 离线待机</span>
           </div>
-          <div>
-            <div class="card-title">语音唤醒词</div>
-            <div class="card-meta" id="wakeMeta">板端 NPU 离线监听 · 旁人闲聊 0 误触</div>
+          <div class="kpi">
+            <span class="kpi-k">当前形象</span>
+            <span class="kpi-v" id="kpiSkin">团子</span>
+            <span class="kpi-s" id="kpiState">待机</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-k">驾驶平稳度</span>
+            <span class="kpi-v mono" id="kpiSmooth">100</span>
+            <span class="kpi-s" id="kpiLoad">低负荷 · 安全</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-k">累计木鱼功德</span>
+            <span class="kpi-v mono" id="kpiMoku">0</span>
+            <span class="kpi-s">点击右侧随时解压</span>
           </div>
         </div>
-        <button class="sm btn-ghost" onclick="setWakePatch({action:'reset_default'})">恢复默认</button>
-      </div>
 
-      <div class="g2">
-        <div>
-          <span class="lbl">触发模式</span>
-          <div class="seg c3" id="modeSeg">
-            <button data-mode="wake_word" onclick="setWakePatch({mode:'wake_word'})">喊词唤醒</button>
-            <button data-mode="tap_talk" onclick="setWakePatch({mode:'tap_talk'})">点按对讲</button>
-            <button data-mode="always_on" onclick="setWakePatch({mode:'always_on'})">常开对话</button>
+        <div class="overview-grid">
+          <!-- 左：实机 2.4 寸屏实时镜像监视器 -->
+          <div class="monitor">
+            <div class="mon-head">
+              <span>PINECAM 2.4" LIVE</span>
+              <span id="monStateCode">IDLE</span>
+            </div>
+            <div class="mon-screen" id="monScreen" title="点击互动（摸头 / 敲木鱼）" onclick="onMonitorTap()">
+              <img id="monImg" src="/assets/skins/tuanzi/idle.png" alt="实时表情" />
+              <div class="mon-hud" id="monHud">喊「团子」唤醒 · 音量 80%</div>
+            </div>
+            <div class="mon-sub" id="monSub">系统就绪，等待语音唤醒或指令输入。</div>
           </div>
-        </div>
-        <div>
-          <span class="lbl">唤醒判定灵敏度</span>
-          <div class="seg c3" id="thrSeg">
-            <button data-thr="0.2" onclick="setWakePatch({threshold:0.20})">灵敏</button>
-            <button data-thr="0.3" onclick="setWakePatch({threshold:0.30})">标准</button>
-            <button data-thr="0.45" onclick="setWakePatch({threshold:0.45})">严格</button>
-          </div>
-        </div>
-      </div>
 
-      <div>
-        <span class="lbl">当前生效触发词（已自动编译为 NPU 拼音，修改 0.5 秒生效）</span>
-        <div class="wrap" id="wakeChips"></div>
-      </div>
+          <!-- 右：高频操作主面板 -->
+          <div class="section">
+            <div class="sec-hd">
+              <span class="sec-title">实时控制</span>
+              <div class="row">
+                <button class="sm primary" id="ovWakeBtn" onclick="toggleWakeBtn()">手动唤醒语音</button>
+                <button class="sm ghost" onclick="doPost('/api/v1/hazard/clear',{},'解除警报')">清警报</button>
+              </div>
+            </div>
+            <div class="sec-body">
+              <div>
+                <span class="lbl">形象切换</span>
+                <div class="skin-grid" id="skinGrid">
+                  <div class="skin-btn active" data-skin="tuanzi" onclick="setSkin('tuanzi')"><img src="/assets/skins/tuanzi/idle.png" /><span>团子</span></div>
+                  <div class="skin-btn" data-skin="thanos" onclick="setSkin('thanos')"><img src="/assets/skins/thanos/idle.png" /><span>紫金灭霸</span></div>
+                  <div class="skin-btn" data-skin="naiwa" onclick="setSkin('naiwa')"><img src="/assets/skins/naiwa/idle.png" /><span>抽象奶蛙</span></div>
+                  <div class="skin-btn" data-skin="taffy" onclick="setSkin('taffy')"><img src="/assets/skins/taffy/idle.png" /><span>永雏塔菲</span></div>
+                </div>
+              </div>
 
-      <div class="row">
-        <input type="text" id="wakeInput" placeholder="自定义添加任意中文词（≥2字，如：灭霸、塔菲、小宝贝）" onkeydown="if(event.key==='Enter')addWake()" />
-        <button class="btn-primary" onclick="addWake()">添加</button>
-      </div>
-    </section>
+              <div>
+                <span class="lbl">互动与快捷指令</span>
+                <div class="wrap">
+                  <button class="amber sm" id="ovMokuBtn" onclick="knockMoku()">敲木鱼</button>
+                  <button class="sm ghost" id="ovExitMoku" style="display:none;" onclick="doPost('/api/v1/moku/exit',{synthesize_audio:false},'退出木鱼')">退出木鱼</button>
+                  <button class="sm" onclick="sensor('touch',{pressed:true},'摸头互动')">摸头互动</button>
+                  <button class="sm" onclick="doPost('/api/v1/drowsy',{synthesize_audio:false},'防困提醒')">防困醒醒</button>
+                  <button class="sm" onclick="doPost('/api/v1/parking/engine_off',{trigger:'console',synthesize_audio:false},'熄火下车清单')">熄火下车清单</button>
+                </div>
+              </div>
 
-    <!-- 模块 B：车载核心场景演练 -->
-    <section class="card" data-pane="demo">
-      <div class="card-head">
-        <div class="card-title-wrap">
-          <div class="card-ico" style="background:rgba(247,184,75,0.12);border-color:rgba(247,184,75,0.28);color:var(--amber);">
-            <svg class="ic" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>
-          </div>
-          <div>
-            <div class="card-title">车载场景演练</div>
-            <div class="card-meta">远距路障 · Muse 门控 · 熄火清单 · 驾驶传感</div>
-          </div>
-        </div>
-        <button class="sm btn-ok" onclick="doPost('/api/v1/hazard/clear', {}, '警报已清除')">解除警报</button>
-      </div>
+              <div class="g2">
+                <div>
+                  <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                    <span class="lbl" style="margin:0;">板端硬件扬声器音量</span>
+                    <span class="mono" style="font-size:12px;" id="volVal">80%</span>
+                  </div>
+                  <input type="range" id="volRange" min="0" max="100" step="5" value="80" oninput="onVolInput(this.value)" onchange="applyVol(this.value)" />
+                </div>
+                <div>
+                  <span class="lbl">车内氛围灯（ESP32）</span>
+                  <div class="row">
+                    <button class="swatch s-orange" title="落日橙" onclick="setLight('breathe','落日橙',72)"></button>
+                    <button class="swatch s-blue" title="冰蓝提神" onclick="setLight('solid','冰蓝',82)"></button>
+                    <button class="swatch s-mint" title="薄荷绿" onclick="setLight('breathe','薄荷绿',65)"></button>
+                    <button class="swatch s-off" title="关灯" onclick="setLight('off','#000000',0)">×</button>
+                  </div>
+                </div>
+              </div>
 
-      <div>
-        <span class="lbl">远距非标路障预警（未收录导航的野外/山区风险）</span>
-        <div class="g2">
-          <button class="tile t-red" onclick="doPost('/api/v1/hazard/scan', {simulated_hazard:'landslide', synthesize_audio:false}, '山体滑坡预警')">
-            <span class="tile-ico"><svg class="ic" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
-            <span class="tile-txt"><span class="tile-t">山体滑坡预警</span><span class="tile-s">红黄爆闪 · 最高优先级锁定</span></span>
-          </button>
-          <button class="tile t-amber" onclick="doPost('/api/v1/hazard/scan', {simulated_hazard:'fallen_tree', synthesize_audio:false}, '路面倒树预警')">
-            <span class="tile-ico"><svg class="ic" viewBox="0 0 24 24"><path d="M12 22v-7"/><path d="M7 15h10l-3-6h2l-4-6-4 6h2l-3 6Z"/></svg></span>
-            <span class="tile-txt"><span class="tile-t">路面倒树预警</span><span class="tile-s">提前减速避让 · 写入手账</span></span>
-          </button>
-        </div>
-      </div>
-
-      <div>
-        <span class="lbl">类 Muse 行动助理与驻车协作</span>
-        <div class="g2">
-          <button class="tile t-cyan" onclick="quickText('帮我给老婆发个消息说前方堵车晚到20分钟')">
-            <span class="tile-ico"><svg class="ic" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></span>
-            <span class="tile-txt"><span class="tile-t">Muse 代发消息</span><span class="tile-s">高负荷暂缓 · 挥手免视授权</span></span>
-          </button>
-          <button class="tile t-cyan" onclick="quickText('帮我在目的地附近订个湘菜馆两人位')">
-            <span class="tile-ico"><svg class="ic" viewBox="0 0 24 24"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg></span>
-            <span class="tile-txt"><span class="tile-t">联动 ETA 订餐厅</span><span class="tile-s">订座码自动并入下车清单</span></span>
-          </button>
-          <button class="tile t-amber" onclick="doPost('/api/v1/parking/engine_off', {trigger:'debug', synthesize_audio:false}, '熄火下车清单')">
-            <span class="tile-ico"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-            <span class="tile-txt"><span class="tile-t">模拟熄火下车</span><span class="tile-s">常带物品 + 临时项 + 待办</span></span>
-          </button>
-          <button class="tile t-green" onclick="quickText('查一下前面最近的加油站服务区')">
-            <span class="tile-ico"><svg class="ic" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></span>
-            <span class="tile-txt"><span class="tile-t">沿途加油 / 服务区</span><span class="tile-s">高德 Web API 实时检索</span></span>
-          </button>
-        </div>
-      </div>
-
-      <div class="wrap">
-        <button class="sm btn-ok" onclick="sensor('wave', {distance_mm:95}, '挥手盲操确认')">挥手授权确认</button>
-        <button class="sm btn-danger" onclick="sensor('hard_brake', {accel_x:-0.88, roll:2}, '急刹感知')">模拟急刹车</button>
-        <button class="sm" onclick="doPost('/api/v1/drowsy', {synthesize_audio:false}, '防困醒醒')">长途防困醒醒</button>
-        <button class="sm" onclick="sensor('rough_bump', {roll:38, shake:true}, '颠簸高负荷')">路面颠簸</button>
-      </div>
-
-      <div class="range-card">
-        <div class="range-head">
-          <span>MPU6050 过弯倾角模拟（≥16° 进入高负荷防打扰）</span>
-          <span class="row" style="gap:8px;">
-            <span class="range-val" id="rollVal">0°</span>
-            <button class="sm btn-ghost" style="min-height:24px;padding:2px 8px;" onclick="sendRoll(0)">归零</button>
-          </span>
-        </div>
-        <input type="range" id="rollRange" min="-35" max="35" value="0" oninput="sendRoll(this.value)" />
-      </div>
-    </section>
-
-    <!-- 模块 C：快捷配置与事件流 -->
-    <section class="card" data-pane="cfg">
-      <div class="card-head">
-        <div class="card-title-wrap">
-          <div class="card-ico" style="background:rgba(90,165,255,0.12);border-color:rgba(90,165,255,0.28);color:#75b9ff;">
-            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
-          </div>
-          <div>
-            <div class="card-title">快捷配置与日志</div>
-            <div class="card-meta">模型热切换 · 临时清单 · 实时流水</div>
-          </div>
-        </div>
-        <button class="sm btn-ghost" id="rawBtn" onclick="toggleRaw()">原始 JSON</button>
-      </div>
-
-      <div class="g2">
-        <div>
-          <span class="lbl">优先大模型商</span>
-          <select id="providerSel" onchange="saveQuickProvider()"></select>
-        </div>
-        <div>
-          <span class="lbl">随手记下车物品</span>
-          <div class="row">
-            <input type="text" id="tempItemInput" placeholder="如：后备箱伴手礼" onkeydown="if(event.key==='Enter')addTempItem()" />
-            <button class="btn-primary sm" style="min-height:40px;padding:0 14px;" onclick="addTempItem()">记</button>
-          </div>
-        </div>
-      </div>
-
-      <details class="drawer">
-        <summary>
-          <span>高级通道配置（Muse Webhook / 高德导航 Key）</span>
-          <svg class="ic sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
-        </summary>
-        <div class="g2">
-          <div>
-            <span class="lbl">发消息 Webhook URL（飞书/企微/Bark）</span>
-            <input type="text" id="hookInput" placeholder="填入即可现场真推手机" />
-          </div>
-          <div>
-            <span class="lbl">高德地图 Web Key</span>
-            <div class="row">
-              <input type="password" id="amapInput" placeholder="留空不修改" />
-              <button class="btn-primary sm" style="min-height:40px;padding:0 14px;" onclick="saveChannels()">保存</button>
+              <div>
+                <span class="lbl">指令终端（直接测试对话、导航、记物品与 Muse 代理）</span>
+                <div class="row">
+                  <input type="text" id="cmdInput" placeholder="输入指令，例如：帮我给老婆发消息说晚到20分钟 / 导航去杭州" onkeydown="if(event.key==='Enter')sendCmd()" />
+                  <button class="primary" onclick="sendCmd()">发送</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </details>
-
-      <div>
-        <div class="row" style="justify-content:space-between;margin-bottom:7px;">
-          <span class="lbl" style="margin:0;">实时调试事件流</span>
-          <button class="sm btn-ghost" style="min-height:26px;" onclick="clearLogs()">清空</button>
-        </div>
-        <div class="timeline" id="timeline">
-          <div class="tl-item"><span class="tl-time">--:--</span><span class="tl-tag">系统</span><span>控制中心已连接松果 CAM，等待操作...</span></div>
-        </div>
-        <pre class="raw-pre" id="rawPre">{}</pre>
       </div>
-    </section>
 
+      <!-- ==================== 视图 2：语音与唤醒词 ==================== -->
+      <div class="view" id="v-voice">
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">唤醒引擎与防误触策略</span>
+            <div class="row">
+              <button class="sm primary" onclick="wakeAct('wake')">立即唤醒</button>
+              <button class="sm ghost" onclick="wakeAct('sleep')">结束对话</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">语音触发模式</span>
+              <span class="set-d">展厅或副驾聊天场景推荐使用「喊词唤醒」，由板端 NPU 离线过滤旁人闲聊</span>
+            </div>
+            <div class="set-ctrl">
+              <div class="seg" id="modeSeg">
+                <button data-mode="wake_word" onclick="setWakePatch({mode:'wake_word'})">喊词唤醒</button>
+                <button data-mode="tap_talk" onclick="setWakePatch({mode:'tap_talk'})">点按对讲</button>
+                <button data-mode="always_on" onclick="setWakePatch({mode:'always_on'})">常开对话</button>
+              </div>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">唤醒词判定阈值</span>
+              <span class="set-d">数值越低越容易唤醒，数值越高抗环境干扰越强</span>
+            </div>
+            <div class="set-ctrl">
+              <div class="seg" id="thrSeg">
+                <button data-thr="0.2" onclick="setWakePatch({threshold:0.20})">灵敏 0.20</button>
+                <button data-thr="0.3" onclick="setWakePatch({threshold:0.30})">标准 0.30</button>
+                <button data-thr="0.45" onclick="setWakePatch({threshold:0.45})">严格 0.45</button>
+              </div>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">对话静默休眠时间</span>
+              <span class="set-d">唤醒后若持续有对话会自动续期；无人说话超过此时长自动回归离线待机</span>
+            </div>
+            <div class="set-ctrl">
+              <div class="seg" id="toSeg">
+                <button data-to="15" onclick="setWakePatch({session_timeout_sec:15})">15s</button>
+                <button data-to="24" onclick="setWakePatch({session_timeout_sec:24})">24s</button>
+                <button data-to="45" onclick="setWakePatch({session_timeout_sec:45})">45s</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">自定义触发词列表（默认「团子」· 0.5s 热重载至 NPU）</span>
+            <button class="sm ghost" onclick="setWakePatch({action:'reset_default'})">恢复默认</button>
+          </div>
+          <div class="sec-body">
+            <div class="row">
+              <input type="text" id="wakeInput" placeholder="输入任意 ≥2 字中文词（支持逗号添加多个，如：灭霸, 塔菲, 小宝贝）" onkeydown="if(event.key==='Enter')addWake()" />
+              <button class="primary" onclick="addWake()">添加</button>
+            </div>
+            <div class="wrap" id="wakeTags"></div>
+            <div>
+              <span class="lbl">快捷预设</span>
+              <div class="wrap" id="wakePresets"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 视图 3：Muse 手机联动桥 ==================== -->
+      <div class="view" id="v-muse">
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">Muse 手机执行桥（车端起草与安全门控 → 手机端真执行）</span>
+            <span class="sec-note" id="museStateTxt">无待办事务</span>
+          </div>
+          <div class="sec-body">
+            <div class="g3">
+              <button onclick="quickText('帮我给老婆发个消息说前方堵车晚到20分钟')">起草：给家人发消息</button>
+              <button onclick="quickText('帮我在目的地附近订个湘菜馆两人位')">起草：联动 ETA 订餐厅</button>
+              <button onclick="quickText('帮我点一杯热美式外卖')">起草：预约沿途外卖</button>
+            </div>
+            <div class="row">
+              <button class="ok" onclick="doPost('/api/v1/muse/approve',{method:'console_approve',synthesize_audio:false},'Muse授权')">授权并推给手机执行</button>
+              <button class="ghost" onclick="sensor('wave',{distance_mm:95},'挥手盲操授权')">模拟 VL53L0X 挥手授权</button>
+              <button class="ghost" onclick="doPost('/api/v1/muse/cancel',{synthesize_audio:false},'取消Muse')">取消当前任务</button>
+            </div>
+
+            <!-- 手机真实拉起卡片：在手机浏览器打开本页时，可直接唤起系统短信 / 高德 / 美团 / 企微 -->
+            <div class="bridge-box">
+              <div class="bridge-title">
+                <span>手机端真实执行通道（免写原生 App，直接联动真机）</span>
+                <span class="mono" style="font-size:11px;color:var(--text-3);" id="bridgeBadge">待命中</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--text-2);" id="bridgeDesc">
+                起草并授权任务后，此处会自动生成手机真实可执行入口（同时自动推送下方配置的飞书 / 企微 / Bark / MacroDroid Webhook）。
+              </div>
+              <div class="bridge-links" id="bridgeLinks">
+                <a id="lnkSms" href="sms:?body=%E5%89%8D%E6%96%B9%E5%A0%B5%E8%BD%A6%E7%95%A5%E6%99%9A20%E5%88%86%E9%92%9F%E5%88%B0%EF%BC%8C%E6%94%BE%E5%BF%83%E3%80%82">拉起手机发短信</a>
+                <a id="lnkAmap" href="https://uri.amap.com/search?keyword=%E6%B9%98%E8%8F%9C%E9%A6%86" target="_blank">拉起高德找餐厅</a>
+                <a id="lnkFood" href="https://h5.waimai.meituan.com/waimai/mindex/home" target="_blank">拉起美团外卖</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">Webhook 真机推送配置（Bark / 飞书 / 企微 / 安卓 MacroDroid）</span>
+            <button class="sm primary" onclick="saveChannels()">保存通道</button>
+          </div>
+          <div class="sec-body">
+            <div class="g2">
+              <div>
+                <span class="lbl">消息推送 / 手机自动化 Webhook URL</span>
+                <input type="text" id="hookInput" placeholder="https://api.day.app/你的Key 或 飞书/企微/MacroDroid 链接" />
+              </div>
+              <div>
+                <span class="lbl">高德地图 Web 服务 Key（可选）</span>
+                <input type="password" id="amapInput" placeholder="留空则使用内置路网兜底" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 视图 4：车载安全演练 ==================== -->
+      <div class="view" id="v-vehicle">
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">远距非标突发路障预警（未收录导航的长尾风险）</span>
+            <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
+          </div>
+          <div class="sec-body">
+            <div class="g2">
+              <button class="danger" onclick="doPost('/api/v1/hazard/scan',{simulated_hazard:'landslide',synthesize_audio:false},'山体滑坡')">触发：山体滑坡预警</button>
+              <button class="amber" onclick="doPost('/api/v1/hazard/scan',{simulated_hazard:'fallen_tree',synthesize_audio:false},'路面倒树')">触发：路面倒树预警</button>
+              <button onclick="doPost('/api/v1/hazard/scan',{simulated_hazard:'rockfall',synthesize_audio:false},'塌方落石')">触发：塌方落石预警</button>
+              <button onclick="doPost('/api/v1/hazard/scan',{simulated_hazard:'flooded_road',synthesize_audio:false},'深积水')">触发：深积水断路预警</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">ESP32-S3 行车传感器与驾驶负荷门控模拟</span>
+            <span class="sec-note mono" id="rollLabel">ROLL 0°</span>
+          </div>
+          <div class="sec-body">
+            <div class="wrap">
+              <button class="danger sm" onclick="sensor('hard_brake',{accel_x:-0.88,roll:2},'急刹车')">模拟急刹车</button>
+              <button class="amber sm" onclick="sensor('rough_bump',{roll:38,shake:true},'颠簸高负荷')">模拟剧烈颠簸</button>
+              <button class="sm" onclick="sensor('proximity',{distance_mm:260},'上车迎宾')">上车迎宾 (VL53L0X)</button>
+              <button class="sm" onclick="quickText('查一下前面最近的加油站服务区')">查沿途加油站</button>
+              <button class="sm" onclick="doPost('/api/v1/parking/engine_off',{trigger:'console',synthesize_audio:false},'熄火防遗忘')">模拟熄火下车提醒</button>
+            </div>
+            <div>
+              <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                <span class="lbl" style="margin:0;">MPU6050 过弯侧倾角（≥16° 自动触发高负荷防打扰）</span>
+                <button class="sm ghost" onclick="sendRoll(0)">回正 0°</button>
+              </div>
+              <input type="range" id="rollRange" min="-35" max="35" value="0" oninput="sendRoll(this.value)" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 视图 5：系统与日志 ==================== -->
+      <div class="view" id="v-system">
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">模型路由与下车物品快记</span>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">优先大模型商（热切换免重启）</span>
+              <span class="set-d">默认优先松果内置 MiniCPM / MAP，可切换至华硕 GX10 或云端模型商</span>
+            </div>
+            <div class="set-ctrl" style="min-width:230px;">
+              <select id="providerSel" onchange="saveQuickProvider()"></select>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">临时添加下车防遗忘物品</span>
+              <span class="set-d">熄火停稳时随常带物品清单一同播报并自动清空</span>
+            </div>
+            <div class="set-ctrl" style="min-width:250px;">
+              <input type="text" id="tempItemInput" placeholder="如：后备箱伴手礼" onkeydown="if(event.key==='Enter')addTempItem()" />
+              <button class="primary sm" onclick="addTempItem()">添加</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">实时调试事件与 ESP32 协议帧</span>
+            <div class="row">
+              <button class="sm ghost" id="rawBtn" onclick="toggleRaw()">查看原始 JSON</button>
+              <button class="sm ghost" onclick="clearLogs()">清空</button>
+            </div>
+          </div>
+          <div class="log-table" id="logTable">
+            <div class="log-tr"><span class="log-t">--:--:--</span><span class="log-tag">SYSTEM</span><span class="log-msg">控制台已就绪，实时轮询松果 CAM 网关...</span></div>
+          </div>
+          <pre class="raw-pre" id="rawPre">{}</pre>
+        </div>
+      </div>
+    </main>
   </div>
 </div>
 
-<!-- 手机端悬浮玻璃底部导航 -->
-<div class="dock-wrap">
-  <nav class="dock">
-    <button class="dock-btn active" data-go="home" onclick="switchPane('home')">
-      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8"/></svg>
-      <span>控屏</span>
-    </button>
-    <button class="dock-btn" data-go="wake" onclick="switchPane('wake')">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-      <span>唤醒</span>
-    </button>
-    <button class="dock-btn" data-go="demo" onclick="switchPane('demo')">
-      <svg class="ic" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-      <span>演练</span>
-    </button>
-    <button class="dock-btn" data-go="cfg" onclick="switchPane('cfg')">
-      <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-      <span>配置</span>
-    </button>
-  </nav>
-</div>
+<!-- 手机端底部 5 标签导航 -->
+<nav class="mob-nav" id="mobNav">
+  <button class="active" data-v="overview" onclick="goView('overview')">
+    <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+    总览
+  </button>
+  <button data-v="voice" onclick="goView('voice')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+    唤醒
+  </button>
+  <button data-v="muse" onclick="goView('muse')">
+    <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+    Muse
+  </button>
+  <button data-v="vehicle" onclick="goView('vehicle')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/></svg>
+    演练
+  </button>
+  <button data-v="system" onclick="goView('system')">
+    <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+    系统
+  </button>
+</nav>
 
 <script>
-const SKIN_META = {
-  tuanzi: {name:"团子", rgb:"0, 200, 255"},
-  thanos: {name:"紫金灭霸", rgb:"178, 92, 255"},
-  naiwa:  {name:"抽象奶蛙", rgb:"255, 204, 0"},
-  taffy:  {name:"永雏塔菲", rgb:"255, 114, 184"},
-};
-const STATE_ZH = {
-  idle:"待机", happy:"开心", shy:"害羞", moku:"敲木鱼", obstacle:"高危警报",
-  drowsy:"防困醒醒", thinking:"思考中", listening:"聆听中", speaking:"播报中", sleeping:"休眠"
-};
+const SKIN_ZH = {tuanzi:"团子", thanos:"紫金灭霸", naiwa:"抽象奶蛙", taffy:"永雏塔菲"};
+const STATE_ZH = {idle:"待机", happy:"开心", shy:"害羞", moku:"敲木鱼", obstacle:"高危警报", drowsy:"防困醒醒", thinking:"思考中", listening:"聆听中", speaking:"播报中", sleeping:"休眠"};
+const VIEW_TITLES = {overview:"总览控制", voice:"语音与唤醒词", muse:"Muse 手机联动", vehicle:"车载安全演练", system:"系统与日志"};
 
 let logs = [];
 let showRaw = false;
@@ -754,38 +781,39 @@ let curWakeStatus = "standby";
 let curPendingMuse = null;
 let lastAvatarSrc = "";
 
+document.getElementById("sbHost").textContent = location.hostname || "PineCam";
+
+function goView(v) {
+  document.querySelectorAll(".view").forEach(el => el.classList.toggle("active", el.id === "v-" + v));
+  document.querySelectorAll("#deskNav .nav-item, #mobNav button").forEach(b => b.classList.toggle("active", b.dataset.v === v));
+  document.getElementById("pageTitle").textContent = VIEW_TITLES[v] || "控制台";
+  window.scrollTo({top: 0, behavior: "instant"});
+}
+window.switchMobTab = goView;
+
 function toast(msg, isErr=false) {
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.className = "toast show" + (isErr ? " err" : "");
-  clearTimeout(window._t);
-  window._t = setTimeout(() => { el.classList.remove("show"); }, 2400);
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.classList.remove("show"), 2300);
 }
 
 function addLog(tag, msg) {
   const t = new Date().toTimeString().slice(0, 8);
   logs.unshift({t, tag, msg});
-  if (logs.length > 16) logs.pop();
-  document.getElementById("timeline").innerHTML = logs.map(x =>
-    `<div class="tl-item"><span class="tl-time">${x.t}</span><span class="tl-tag">${x.tag}</span><span>${x.msg}</span></div>`
+  if (logs.length > 24) logs.pop();
+  document.getElementById("logTable").innerHTML = logs.map(x =>
+    `<div class="log-tr"><span class="log-t">${x.t}</span><span class="log-tag">${x.tag}</span><span class="log-msg">${x.msg}</span></div>`
   ).join("");
 }
-
-function clearLogs() { logs = []; document.getElementById("timeline").innerHTML = ""; }
+function clearLogs() { logs = []; document.getElementById("logTable").innerHTML = ""; }
 function toggleRaw() {
   showRaw = !showRaw;
-  document.getElementById("timeline").style.display = showRaw ? "none" : "flex";
+  document.getElementById("logTable").style.display = showRaw ? "none" : "block";
   document.getElementById("rawPre").style.display = showRaw ? "block" : "none";
-  document.getElementById("rawBtn").textContent = showRaw ? "事件流" : "原始 JSON";
+  document.getElementById("rawBtn").textContent = showRaw ? "事件列表" : "查看原始 JSON";
 }
-
-function switchPane(name) {
-  document.querySelectorAll("[data-pane]").forEach(el => el.classList.toggle("mob-on", el.dataset.pane === name));
-  document.querySelectorAll(".dock-btn").forEach(b => b.classList.toggle("active", b.dataset.go === name));
-  window.scrollTo({top: 0, behavior: "smooth"});
-}
-// 保留兼容函数名
-window.switchMobTab = switchPane;
 
 async function doPost(path, payload, label="操作") {
   try {
@@ -795,7 +823,8 @@ async function doPost(path, payload, label="操作") {
     const data = await res.json();
     const reply = data.ui_state?.subtitle_ai || data.spoken_reply || data.parking_reminder?.speech || (data.ok ? "已执行" : (data.error || "失败"));
     addLog(label, reply);
-    toast(data.ok === false ? (data.error || "操作失败") : `${label}成功`, data.ok === false);
+    toast(data.ok === false ? (data.error || "执行失败") : `${label}已生效`, data.ok === false);
+    if (data.muse_task) updatePhoneBridge(data.muse_task);
     refreshState();
     return data;
   } catch (e) {
@@ -803,42 +832,33 @@ async function doPost(path, payload, label="操作") {
   }
 }
 
-function setSkin(skin) {
-  applySkinTheme(skin);
-  doPost("/api/v1/skin", {skin, synthesize_audio:false}, "换肤·" + SKIN_META[skin].name);
-}
-
-function applySkinTheme(skin) {
-  const m = SKIN_META[skin] || SKIN_META.tuanzi;
-  document.documentElement.style.setProperty("--skin-rgb", m.rgb);
-  document.querySelectorAll(".skin-opt").forEach(el => el.classList.toggle("active", el.dataset.skin === skin));
-}
-
-function knockMoku() {
-  const ring = document.getElementById("avatarRing");
-  ring.classList.remove("bounce");
-  void ring.offsetWidth;
-  ring.classList.add("bounce");
-  doPost("/api/v1/moku", {synthesize_audio:false}, "敲木鱼");
-}
-
-function onAvatarClick() {
-  if (curPendingMuse) {
-    doPost("/api/v1/muse/approve", {method:"debug_avatar", synthesize_audio:false}, "Muse授权");
-  } else if (curTuanziState === "moku") {
-    knockMoku();
-  } else {
-    sensor("touch", {pressed:true}, "摸头杀");
+function updatePhoneBridge(task) {
+  if (!task) return;
+  document.getElementById("bridgeBadge").textContent = task.status === "executed" ? "已授权 · 可直达手机" : "待授权";
+  document.getElementById("bridgeDesc").textContent = `最新任务：${task.title || ""} — ${task.summary || task.confirm_speech || ""}`;
+  const msg = encodeURIComponent(task.params?.content || task.summary || "路上略堵，稍晚到。");
+  document.getElementById("lnkSms").href = `sms:?body=${msg}`;
+  if (task.params?.cuisine) {
+    document.getElementById("lnkAmap").href = `https://uri.amap.com/search?keyword=${encodeURIComponent(task.params.cuisine)}`;
   }
 }
 
-function toggleWakeBtn() {
-  const act = (curWakeStatus === "listening" || curWakeStatus === "connecting") ? "sleep" : "wake";
-  wakeAct(act);
+function setSkin(skin) { doPost("/api/v1/skin", {skin, synthesize_audio:false}, "SKIN"); }
+function knockMoku() {
+  const m = document.getElementById("monScreen");
+  m.classList.remove("bounce"); void m.offsetWidth; m.classList.add("bounce");
+  doPost("/api/v1/moku", {synthesize_audio:false}, "MOKU");
 }
-
+function onMonitorTap() {
+  if (curPendingMuse) doPost("/api/v1/muse/approve", {method:"monitor_tap", synthesize_audio:false}, "MUSE");
+  else if (curTuanziState === "moku") knockMoku();
+  else sensor("touch", {pressed:true}, "TOUCH");
+}
+function toggleWakeBtn() {
+  wakeAct((curWakeStatus === "listening" || curWakeStatus === "connecting") ? "sleep" : "wake");
+}
 function sensor(event, data, label) { doPost("/api/v1/sensor/event", {type:"event", event, data, synthesize_audio:false}, label); }
-function quickText(text) { doPost("/api/v1/interact/text", {text, synthesize_audio:false}, "指令"); }
+function quickText(text) { doPost("/api/v1/interact/text", {text, synthesize_audio:false}, "CMD"); }
 function sendCmd() {
   const el = document.getElementById("cmdInput");
   const txt = el.value.trim();
@@ -847,24 +867,26 @@ function sendCmd() {
   quickText(txt);
 }
 function setLight(mode, color, brightness) {
-  doPost("/api/v1/harness/tool/control_cabin_light", {mode, color, brightness}, "氛围灯");
+  doPost("/api/v1/harness/tool/control_cabin_light", {mode, color, brightness}, "LIGHT");
 }
 
 function onVolInput(v) {
   volDragging = true;
   document.getElementById("volVal").textContent = v + "%";
+  document.getElementById("tmVol").textContent = v + "%";
 }
 async function applyVol(v) {
   volDragging = false;
   const val = Math.max(0, Math.min(100, Number(v)));
   document.getElementById("volRange").value = val;
   document.getElementById("volVal").textContent = val + "%";
-  await doPost("/api/v1/hardware/volume", {volume: val}, `音量 ${val}%`);
+  document.getElementById("tmVol").textContent = val + "%";
+  await doPost("/api/v1/hardware/volume", {volume: val}, `VOL ${val}%`);
 }
 
 function sendRoll(v) {
   document.getElementById("rollRange").value = v;
-  document.getElementById("rollVal").textContent = v + "°";
+  document.getElementById("rollLabel").textContent = `ROLL ${v}°`;
   fetch("/api/v1/sensor/event", {
     method: "POST", headers: {"Content-Type":"application/json"},
     body: JSON.stringify({type:"telemetry", data:{roll:Number(v), accel_x:0, accel_y:Number(v)/42, accel_z:1.0, distance_mm:700, vbat:5.0}, synthesize_audio:false})
@@ -872,22 +894,22 @@ function sendRoll(v) {
 }
 
 async function setWakePatch(patch) {
-  const data = await doPost("/api/v1/wake_words", patch, "唤醒设置");
+  const data = await doPost("/api/v1/wake_words", patch, "WAKE");
   if (data && data.ok) renderWake(data);
 }
 async function addWake() {
   const el = document.getElementById("wakeInput");
   const word = el.value.trim();
   if (!word) return;
-  const data = await doPost("/api/v1/wake_words", {action:"add", word}, "添加唤醒词");
+  const data = await doPost("/api/v1/wake_words", {action:"add", word}, "ADD_WORD");
   if (data && data.ok) { el.value = ""; renderWake(data); }
 }
 async function delWake(word) {
-  const data = await doPost("/api/v1/wake_words", {action:"remove", word}, "移除唤醒词");
+  const data = await doPost("/api/v1/wake_words", {action:"remove", word}, "DEL_WORD");
   if (data && data.ok) renderWake(data);
 }
 async function wakeAct(action) {
-  const data = await doPost("/api/v1/wake_words/action", {action}, action === "wake" ? "语音唤醒" : "结束对话");
+  const data = await doPost("/api/v1/wake_words/action", {action}, action === "wake" ? "WAKE_ON" : "WAKE_OFF");
   if (data && data.ok) renderWake(data);
 }
 
@@ -898,12 +920,12 @@ async function loadSettingsOnce() {
     sel.innerHTML = "";
     for (const p of (s.providers || [])) {
       const o = document.createElement("option");
-      o.value = p.id; o.textContent = p.label + (p.configured ? " ✓" : "");
+      o.value = p.id; o.textContent = p.label + (p.configured ? " (就绪)" : "");
       if (p.id === s.active_provider) o.selected = true;
       sel.appendChild(o);
     }
     const off = document.createElement("option");
-    off.value = "offline"; off.textContent = "纯离线车载兜底模式";
+    off.value = "offline"; off.textContent = "纯离线兜底模式";
     if (s.active_provider === "offline") off.selected = true;
     sel.appendChild(off);
     document.getElementById("hookInput").value = s.muse_agent?.webhook_url || "";
@@ -913,27 +935,27 @@ async function loadSettingsOnce() {
     if (v && v.ok && !volDragging) {
       document.getElementById("volRange").value = v.volume;
       document.getElementById("volVal").textContent = v.volume + "%";
+      document.getElementById("tmVol").textContent = v.volume + "%";
     }
   } catch (e) {}
 }
 
 async function saveQuickProvider() {
-  const pid = document.getElementById("providerSel").value;
-  await doPost("/api/v1/settings", {active_provider: pid}, "切换模型");
+  await doPost("/api/v1/settings", {active_provider: document.getElementById("providerSel").value}, "PROVIDER");
 }
 async function addTempItem() {
   const el = document.getElementById("tempItemInput");
   const name = el.value.trim();
   if (!name) return;
   el.value = "";
-  await doPost("/api/v1/reminders", {action:"add_temp", name, location:""}, "下车清单");
+  await doPost("/api/v1/reminders", {action:"add_temp", name, location:""}, "REMINDER");
 }
 async function saveChannels() {
   const webhook_url = document.getElementById("hookInput").value.trim();
   const amap_key = document.getElementById("amapInput").value.trim();
   const patch = {muse_agent:{webhook_url}};
   if (amap_key) patch.navigation = {amap_key};
-  await doPost("/api/v1/settings", patch, "通道配置");
+  await doPost("/api/v1/settings", patch, "CHANNEL");
 }
 
 function renderWake(w) {
@@ -943,118 +965,119 @@ function renderWake(w) {
   const mainW = words[0] || "团子";
   curWakeStatus = rt.wake_status || "standby";
 
-  const badge = document.getElementById("topWakeBadge");
-  const txt = document.getElementById("topWakeTxt");
-  const meta = document.getElementById("wakeMeta");
-  const heroBtn = document.getElementById("heroWakeBtn");
-  const heroLbl = document.getElementById("heroWakeLbl");
+  let shortTxt = `喊「${mainW}」`;
+  let subTxt = rt.kws_ready ? "NPU 离线监听中" : "唤醒启动中";
+  let btnTxt = "手动唤醒语音";
 
   if (curWakeStatus === "listening") {
-    badge.className = "status-badge live";
-    txt.textContent = `聆听中 ${rt.remaining_sec || 0}s`;
-    meta.textContent = `实时语音在线 · 剩余 ${rt.remaining_sec || 0} 秒（说话自动续期）`;
-    heroBtn.classList.add("listening");
-    heroLbl.textContent = `正在聆听 (${rt.remaining_sec || 0}s) · 点此结束`;
+    shortTxt = `聆听 ${rt.remaining_sec || 0}s`;
+    subTxt = "MiniCPM-o 5 实时对话中";
+    btnTxt = `结束对话 (${rt.remaining_sec || 0}s)`;
   } else if (curWakeStatus === "connecting") {
-    badge.className = "status-badge amber";
-    txt.textContent = "已唤醒 · 接通中";
-    meta.textContent = `已听到「${rt.last_triggered_word || mainW}」· 正在连接 MiniCPM-o 5`;
-    heroBtn.classList.remove("listening");
-    heroLbl.textContent = "正在接通语音 · 点此取消";
+    shortTxt = "接通语音中";
+    subTxt = `命中「${rt.last_triggered_word || mainW}」`;
+    btnTxt = "取消连接";
   } else if (w.mode === "tap_talk") {
-    badge.className = "status-badge";
-    txt.textContent = "点按对讲";
-    meta.textContent = "硬件静音待机 · 点此按钮说话";
-    heroBtn.classList.remove("listening");
-    heroLbl.textContent = "点此唤醒语音说话";
+    shortTxt = "点按对讲";
+    subTxt = "待机静音防误触";
   } else if (w.mode === "always_on") {
-    badge.className = "status-badge live";
-    txt.textContent = "常开对话";
-    meta.textContent = "安静车内连续收音中";
-    heroBtn.classList.add("listening");
-    heroLbl.textContent = "常开对话在线中 · 点此重启";
-  } else {
-    badge.className = rt.kws_ready ? "status-badge live" : "status-badge amber";
-    txt.textContent = rt.kws_ready ? `喊「${mainW}」` : "唤醒启动中";
-    meta.textContent = rt.kws_ready ? `NPU 离线监听「${words.slice(0,3).join(" / ")}」· 旁人闲聊 0 误触` : "正在加载板端 NPU 唤醒词引擎...";
-    heroBtn.classList.remove("listening");
-    heroLbl.textContent = `喊「${mainW}」或点此直接说话`;
+    shortTxt = "常开对话";
+    subTxt = "连续近场收音";
   }
+
+  document.getElementById("sbWake").textContent = shortTxt;
+  document.getElementById("mobWake").textContent = shortTxt;
+  document.getElementById("kpiWake").textContent = shortTxt;
+  document.getElementById("kpiWakeSub").textContent = subTxt;
+  document.getElementById("ovWakeBtn").textContent = btnTxt;
+  document.getElementById("monHud").textContent = `${shortTxt} · 音量 ${document.getElementById("volVal").textContent}`;
 
   document.querySelectorAll("#modeSeg button").forEach(b => b.classList.toggle("active", b.dataset.mode === w.mode));
   const thr = Number(w.threshold || 0.30);
   document.querySelectorAll("#thrSeg button").forEach(b => b.classList.toggle("active", Math.abs(Number(b.dataset.thr) - thr) < 0.06));
+  const to = Number(w.session_timeout_sec || 24);
+  document.querySelectorAll("#toSeg button").forEach(b => b.classList.toggle("active", Number(b.dataset.to) === to));
 
-  document.getElementById("wakeChips").innerHTML = (w.compiled || []).map(it => `
-    <span class="chip">
+  document.getElementById("wakeTags").innerHTML = (w.compiled || []).map(it => `
+    <span class="tag">
       <span>${it.word}</span>
       <span class="py">${it.pinyin || "?"}</span>
-      <a class="x" href="javascript:void(0)" onclick="delWake('${it.word}')">×</a>
+      <a href="javascript:void(0)" onclick="delWake('${it.word}')">×</a>
     </span>
+  `).join("");
+
+  const activeSet = new Set(words);
+  document.getElementById("wakePresets").innerHTML = (w.presets || []).map(p => `
+    <button class="sm ${activeSet.has(p) ? 'primary' : 'ghost'}" onclick="setWakePatch({action:'toggle',word:'${p}'})">${activeSet.has(p) ? '✓ ' : '+ '}${p}</button>
   `).join("");
 }
 
 async function refreshState() {
   try {
     const data = await (await fetch("/api/v1/state")).json();
-    document.getElementById("connDot").className = "status-dot";
-    document.getElementById("connTxt").textContent = "松果 CAM 实时在线";
+    document.getElementById("sbDot").className = "dot";
+    document.getElementById("mobDot").className = "dot";
+    document.getElementById("sbConn").textContent = "在线";
 
     const ui = data.ui_state || {};
     curSkin = ui.active_skin || "tuanzi";
     curTuanziState = ui.tuanzi_state || "idle";
     curPendingMuse = ui.pending_muse || null;
 
-    applySkinTheme(curSkin);
-    document.getElementById("heroName").textContent = (SKIN_META[curSkin] || SKIN_META.tuanzi).name;
-    document.getElementById("heroState").textContent = STATE_ZH[curTuanziState] || curTuanziState;
-    if (ui.subtitle_ai) document.getElementById("heroSub").textContent = ui.subtitle_ai;
+    const skinName = SKIN_ZH[curSkin] || curSkin;
+    const stateName = STATE_ZH[curTuanziState] || curTuanziState;
+    document.getElementById("tmSkin").textContent = skinName;
+    document.getElementById("tmState").textContent = stateName;
+    document.getElementById("kpiSkin").textContent = skinName;
+    document.getElementById("kpiState").textContent = stateName;
+    document.getElementById("monStateCode").textContent = curTuanziState.toUpperCase();
+    document.getElementById("kpiSmooth").textContent = data.smoothness_score ?? 100;
+    document.getElementById("kpiMoku").textContent = ui.moku_count ?? 0;
+    document.getElementById("ovMokuBtn").textContent = (ui.moku_count || 0) > 0 ? `敲木鱼 (${ui.moku_count})` : "敲木鱼";
+    document.getElementById("ovExitMoku").style.display = curTuanziState === "moku" ? "inline-flex" : "none";
 
-    // 实时同步头像表情 PNG（找不到某态图时自动回退 idle.png）
+    const high = ui.driving_load === "high";
+    document.getElementById("tmLoad").textContent = high ? "高负荷" : "平稳";
+    document.getElementById("kpiLoad").textContent = high ? "高负荷 · 暂停打扰" : "低负荷 · 安全";
+
+    if (ui.subtitle_ai) document.getElementById("monSub").textContent = ui.subtitle_ai;
+
     const nextSrc = `/assets/skins/${curSkin}/${curTuanziState}.png`;
     if (nextSrc !== lastAvatarSrc) {
       lastAvatarSrc = nextSrc;
-      const img = document.getElementById("avatarImg");
+      const img = document.getElementById("monImg");
       img.onerror = () => { img.onerror = null; img.src = `/assets/skins/${curSkin}/idle.png`; };
       img.src = nextSrc;
     }
 
-    const mc = Number(ui.moku_count || 0);
-    const meritEl = document.getElementById("heroMerit");
-    meritEl.style.display = mc > 0 ? "inline-flex" : "none";
-    meritEl.textContent = `功德 +${mc}`;
-    document.getElementById("mokuLbl").textContent = mc > 0 ? `敲木鱼 (${mc})` : "敲木鱼";
-    document.getElementById("exitMokuQuick").style.display = curTuanziState === "moku" ? "inline-flex" : "none";
-
-    const lb = document.getElementById("topLoadBadge");
-    lb.textContent = ui.driving_load === "high" ? "高负荷防打扰" : "行驶平稳";
-    lb.className = "status-badge" + (ui.driving_load === "high" ? " warn" : "");
-
+    document.querySelectorAll("#skinGrid .skin-btn").forEach(el => el.classList.toggle("active", el.dataset.skin === curSkin));
     if (data.wake_words) renderWake(data.wake_words);
 
-    const bw = document.getElementById("bannerWrap");
+    document.getElementById("museStateTxt").textContent = curPendingMuse ? `待授权：${curPendingMuse.title}` : "无待办事务";
+    if (curPendingMuse) updatePhoneBridge(curPendingMuse);
+
+    const ab = document.getElementById("alertBar");
     if (ui.active_hazard) {
-      bw.style.display = "block";
-      bw.innerHTML = `<div class="banner hazard"><span>高危路障警报：${ui.active_hazard.label_zh || ui.active_hazard.hazard}</span><button class="sm btn-danger" onclick="doPost('/api/v1/hazard/clear',{},'解除警报')">立即解除</button></div>`;
-    } else if (ui.pending_muse) {
-      const m = ui.pending_muse;
-      bw.style.display = "block";
-      bw.innerHTML = `<div class="banner muse"><span>Muse 待授权：${m.title}（${m.status === 'awaiting_approval' ? '等待确认' : '高负荷暂缓中'}）</span><div class="row"><button class="sm btn-ok" onclick="doPost('/api/v1/muse/approve',{method:'debug_web',synthesize_audio:false},'Muse授权')">授权执行</button><button class="sm btn-ghost" onclick="doPost('/api/v1/muse/cancel',{synthesize_audio:false},'取消Muse')">取消</button></div></div>`;
+      ab.className = "alert-bar hazard";
+      ab.innerHTML = `<span>高危路障预警：${ui.active_hazard.label_zh || ui.active_hazard.hazard}</span><button class="sm danger" onclick="doPost('/api/v1/hazard/clear',{},'解除警报')">解除警报</button>`;
+    } else if (curPendingMuse) {
+      ab.className = "alert-bar muse";
+      ab.innerHTML = `<span>Muse 待授权：${curPendingMuse.title}</span><div class="row"><button class="sm primary" onclick="doPost('/api/v1/muse/approve',{method:'console',synthesize_audio:false},'Muse授权')">授权执行</button><button class="sm ghost" onclick="doPost('/api/v1/muse/cancel',{synthesize_audio:false},'取消Muse')">取消</button></div>`;
     } else {
-      bw.style.display = "none";
+      ab.className = "alert-bar";
+      ab.innerHTML = "";
     }
 
     if (showRaw) {
       document.getElementById("rawPre").textContent = JSON.stringify({
         skin: curSkin, state: curTuanziState, driving_load: ui.driving_load,
-        subtitle_ai: ui.subtitle_ai,
-        wake: data.wake_words?.runtime,
-        esp32: data.last_esp32_frame,
+        subtitle_ai: ui.subtitle_ai, wake: data.wake_words?.runtime, esp32: data.last_esp32_frame,
       }, null, 2);
     }
   } catch (e) {
-    document.getElementById("connDot").className = "status-dot off";
-    document.getElementById("connTxt").textContent = "连接重连中...";
+    document.getElementById("sbDot").className = "dot off";
+    document.getElementById("mobDot").className = "dot off";
+    document.getElementById("sbConn").textContent = "离线";
   }
 }
 

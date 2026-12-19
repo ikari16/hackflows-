@@ -398,7 +398,7 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
             self.assertIn("自定义语音唤醒词", r.read().decode("utf-8"))
         with urlopen_smart(f"http://127.0.0.1:{self.ui_port}/debug", timeout=5.0) as r:
             dbg = r.read().decode("utf-8")
-            self.assertIn("星果 StarCone · 控制中心", dbg)
+            self.assertIn("STARCONE · 车端控制台", dbg)
             self.assertIn("switchMobTab", dbg)
         vol_res = self._ui_post_json("/api/v1/hardware/volume", {"volume": 75})
         self.assertTrue(vol_res["ok"])
