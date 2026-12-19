@@ -23,11 +23,10 @@
 - **我已交付给你**：
   - 完整系统架构、API 契约与现状审计：[PROJECT_STATUS_AND_ROADMAP.md](./PROJECT_STATUS_AND_ROADMAP.md)、[API_AND_INTERFACE_SPEC.md](./API_AND_INTERFACE_SPEC.md)、[ARCHITECTURE_AND_PROTOCOL.md](./ARCHITECTURE_AND_PROTOCOL.md)。
   - 松果 CAM 真机一键部署与一键启动/恢复脚本：`deploy_to_pineacam.sh`、`run_tuanzi_on_board.sh`、`restore_launcher.sh`。
-  - 10 项全链路自动化测试：`python3 ai_interaction_system/tests/test_end_to_end.py`（当前 `10/10 OK`）。
+  - 14 项全链路自动化测试：`python3 ai_interaction_system/tests/test_end_to_end.py`（当前 `14/14 OK`）。
 - **需要你协助拍板与推进**：
-  1. 比赛现场准备一个 **固定名称/密码的手机热点或便携 4G 路由**，让松果 CAM、展台电脑、手机控制端都在同一局域网下（并记录松果 IP 供 `/debug` 和 `/tuanzi` 访问）。
-  2. 协助准备一个免费 **高德 Web 服务 Key** 与 **飞书/企微/Bark 演示群 Webhook**，现场展示真实导航与手机真收消息。
-  3. 明天 ESP32-S3 到货后，协调成员3与我用 45 分钟完成串口直连验收并做 30 分钟稳定烤机。
+  1. 比赛现场准备一个 **固定名称/密码的手机热点或便携 4G 路由**，让松果 CAM、展台电脑、手机控制端都在同一局域网下（或直接使用 USB `10.33.59.1:8090` 直连）。
+  2. 高德官方 MCP（15 工具）、高德 `amap_live` 导航与飞书企业应用机器人 `StarCone` 均已打通；只需协助把控最终 **30 分钟连续烤机** 与 **4 分钟路演节奏**。
 
 ### 2. 交接给 成员2 `晴天`（结构外壳与供电）
 - **重要确认**：**已彻底取消双轴 MG90S 舵机云台**，无需给舵机留空间和独立升压供电！
@@ -41,10 +40,8 @@
 - **我已交付给你**：
   - 可直接编译烧录的 V2 无云台参考固件：[esp32s3_protocol_demo.ino](../ai_interaction_system/firmware_reference/esp32s3_protocol_demo.ino)（已内置 JSON Lines V2 收发、亮度保护与 `alert_hazard` 红黄爆闪）。
   - 完整字段契约：[API_AND_INTERFACE_SPEC.md § 四](./API_AND_INTERFACE_SPEC.md#四-esp32-s3-串口通信协议json-lines-v2115200-8n1)（含 `济宁下小雨` 与 `晴天` 设计的 7 态 `face_cmd`：`IDLE/THINK/HAPPY/TOUCHED/MOKU/OBSTACLE/DROWSY`）。
-- **明天到货后的 5 分钟联调步骤**：
-  1. 烧录固件后将 ESP32-S3 通过 USB 串口线接到松果（或 UART 引脚直连，波特率 `115200 8N1`）。
-  2. 在松果端将 `run_tuanzi_on_board.sh` 中 `--esp32 simulator` 改为 `--esp32 serial --serial-port /dev/ttyUSB0`（按 `ls /dev/tty*` 实际设备名调整）。
-  3. 用电脑打开 `http://<松果IP>:8090/debug` → 依次点「山体滑坡预警（验红黄爆闪）」、「倾斜 ESP32（验高负荷状态变红）」、「挥手 `<150mm`（验 Muse 免视授权）」、「轻拍触摸（验摸头害羞）」。
+- **重要架构更新（V3.0 单机一体）**：当前主线已采用 **松果 CAM 原生自带的 `LSM6DSOW` 六轴 IMU + `cw2015` 电池计 + 板载警示灯（`--esp32 native`）**，无需外接 ESP32-S3 与杜邦线。
+- **本参考固件保留作可选扩展**：若后续需要外接独立 WS2812 灯带或 VL53L0X 测距模块，可随时烧录 `esp32s3_protocol_demo.ino` 并切回 `--esp32 serial --serial-port /dev/ttyUSB0`（波特率 `115200 8N1`）。
 
 ### 4. 交接给 成员5 `济宁下小雨` & 成员2 `晴天`（表情动作、PPT 视觉排版与现场演示）
 - **我已交付给你们**：
