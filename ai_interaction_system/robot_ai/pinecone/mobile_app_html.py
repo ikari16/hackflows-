@@ -333,7 +333,10 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
       <button class="primary" id="scanBtn" onclick="realCameraScan()">实拍扫描前路</button>
       <button id="appLiveBtn" onclick="toggleAppLive()">开启实时流 (15fps)</button>
     </div>
-    <button class="sm" id="patrolBtn" onclick="togglePatrol()">开启自动巡检 (每8秒)</button>
+    <div class="g2">
+      <button class="sm danger" id="appDashBtn" onclick="toggleAppDash()">行车记录仪：开始录影</button>
+      <button class="sm" id="patrolBtn" onclick="togglePatrol()">开启自动巡检 (8s)</button>
+    </div>
   </section>
 
   <!-- 6. 音量与下车防遗忘清单 -->
@@ -359,6 +362,7 @@ const MODE_ZH = {highway_guard:"长途护航", traffic_relax:"堵车解压", dem
 
 let curWakeStatus = "standby";
 let curPatrolEnabled = false;
+let curAppDashOn = false;
 let appLiveOn = false;
 let lastExecTaskId = "";
 let lastExecCopyText = "";
@@ -452,6 +456,14 @@ function toggleAppLive() {
     btn.className = "ok";
     showCamImage("/api/v1/camera/stream?fps=15&t=" + Date.now(), "LIVE 15FPS");
     toast("已开启 15fps 高清实景视频流");
+  }
+}
+
+function toggleAppDash() {
+  if (curAppDashOn) {
+    postApi("/api/v1/dashcam/stop", {}, "行车记录仪已停止并保存录像");
+  } else {
+    postApi("/api/v1/dashcam/start", {segment_sec: 30, fps: 12}, "行车记录仪循环录影已开启");
   }
 }
 
@@ -626,8 +638,18 @@ async function refresh() {
       ? `自动巡检中 (${patrol.scan_count || 0}次)`
       : (patrol.last_summary || "巡检关闭");
     const pBtn = document.getElementById("patrolBtn");
-    pBtn.textContent = curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检";
-    pBtn.className = curPatrolEnabled ? "ok" : "";
+    pBtn.textContent = curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检 (8s)";
+    pBtn.className = curPatrolEnabled ? "sm ok" : "sm";
+
+    const dc = data.dashcam || {};
+    curAppDashOn = Boolean(dc.recording);
+    const dBtn = document.getElementById("appDashBtn");
+    if (dBtn) {
+      dBtn.textContent = curAppDashOn
+        ? `● 录影中 ${Math.floor(dc.current_duration_sec || 0)}s · 停止`
+        : `行车记录仪 (${dc.clips_count || 0}段)`;
+      dBtn.className = curAppDashOn ? "sm ok" : "sm danger";
+    }
 
     const snap = patrol.last_snapshot_url || ui.last_snapshot_url || "";
     const seq = Number(patrol.snapshot_seq || 0);

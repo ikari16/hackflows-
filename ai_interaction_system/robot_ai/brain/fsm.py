@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from robot_ai.brain.action_compiler import ActionCompiler
+from robot_ai.brain.dashcam import DashcamRecorder
 from robot_ai.brain.fast_rules import FastRuleMatcher
 from robot_ai.brain.hazard_detector import DistantHazardDetector
 from robot_ai.brain.journal import TripJournal
@@ -144,6 +145,10 @@ class InteractionOrchestrator:
         snap_dir_cfg = cfg.get("camera", {}).get("save_dir", "./cache/snapshots")
         snap_dir = Path(snap_dir_cfg) if Path(snap_dir_cfg).is_absolute() else (base_root / snap_dir_cfg)
         self.journal = TripJournal(snapshot_dir=snap_dir)
+        self.dashcam = DashcamRecorder(
+            save_dir=snap_dir.parent / "dashcam",
+            camera_stream_fn=camera_stream_fn,
+        )
 
         rem_path_cfg = cfg.get("reminders", {}).get("store_path", "./config/reminders.json")
         rem_path = Path(rem_path_cfg) if Path(rem_path_cfg).is_absolute() else (base_root / rem_path_cfg)
@@ -258,6 +263,10 @@ class InteractionOrchestrator:
 
     def close(self) -> None:
         self._stop_event.set()
+        try:
+            self.dashcam.close()
+        except Exception:
+            pass
 
     def _watchdog_loop(self) -> None:
         """后台守护：状态自动回落 + 清除过期路障横幅 + 驾驶负荷恢复平稳后自动播报暂缓的 Muse 事务."""
@@ -793,6 +802,7 @@ class InteractionOrchestrator:
                 self.active_hazard = result.to_dict()
                 self._hazard_clear_at = time.monotonic() + 14.0
                 self.muse.update_driving_load(hazard_active=True)
+                self.dashcam.lock_current(reason=f"路障预警:{result.label_zh}")
             elif not from_patrol:
                 self.active_hazard = None
                 self._hazard_clear_at = 0.0
@@ -1358,6 +1368,7 @@ class InteractionOrchestrator:
                     }
                     self._hazard_clear_at = time.monotonic() + 12.0
                     self.muse.update_driving_load(hazard_active=True, shake=True)
+                self.dashcam.lock_current(reason="声振异常冲击")
                 return self._trigger_reflex("sound_impact", data, synthesize_audio=synthesize_audio)
             with self._lock:
                 if ev in ("proximity", "wave") and "distance_mm" in data:
@@ -1402,6 +1413,9 @@ class InteractionOrchestrator:
         # 成员5 状态表最高优先级守卫：障碍警告(OBSTACLE)期间，低优先级 touch/proximity 不得覆盖警报！
         if self.active_hazard is not None and event_name in ("touch", "proximity"):
             return None
+
+        if event_name == "hard_brake":
+            self.dashcam.lock_current(reason="急刹车G值触发")
 
         if event_name == "proximity":
             dist = int(data.get("distance_mm", 300))
@@ -1587,6 +1601,7 @@ class InteractionOrchestrator:
                 "active_hazard": self.active_hazard,
                 "active_mode": self.active_mode,
                 "patrol": self.get_hazard_patrol_state(),
+                "dashcam": self.dashcam.get_state(),
                 "camera_available": self.camera_capture_fn is not None,
                 "last_esp32_frame": (
                     self.last_esp32_frame.to_dict() if self.last_esp32_frame else None

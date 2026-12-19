@@ -159,6 +159,54 @@ class GX10BrainServer:
                 if path == "/api/v1/modes":
                     self._send_json(orch.get_scenario_modes_payload())
                     return
+                if path == "/api/v1/dashcam/state":
+                    self._send_json(orch.dashcam.get_state())
+                    return
+                if path.startswith("/api/v1/dashcam/thumb/"):
+                    fname = path.split("/api/v1/dashcam/thumb/", 1)[1]
+                    tp = orch.dashcam.get_thumb_path(fname)
+                    if tp is not None:
+                        self._send_bytes(tp.read_bytes(), "image/jpeg")
+                        return
+                    self._send_json({"ok": False, "error": "thumb_not_found"}, HTTPStatus.NOT_FOUND)
+                    return
+                if path.startswith("/api/v1/dashcam/play/"):
+                    cid = path.split("/api/v1/dashcam/play/", 1)[1].strip("/")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    try:
+                        for jpg in orch.dashcam.iter_clip_replay_frames(cid):
+                            hdr = (
+                                b"--frame\r\n"
+                                b"Content-Type: image/jpeg\r\n"
+                                + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                            )
+                            self.wfile.write(hdr)
+                            self.wfile.write(jpg)
+                            self.wfile.write(b"\r\n")
+                            self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    return
+                if path.startswith("/api/v1/dashcam/download/"):
+                    cid = path.split("/api/v1/dashcam/download/", 1)[1].strip("/")
+                    fp = orch.dashcam.get_download_file(cid)
+                    if fp is not None:
+                        raw = fp.read_bytes()
+                        ctype = "video/mp4" if fp.suffix == ".mp4" else "application/octet-stream"
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.send_header("Content-Disposition", f'attachment; filename="{fp.name}"')
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.end_headers()
+                        self.wfile.write(raw)
+                        return
+                    self._send_json({"ok": False, "error": "clip_not_found"}, HTTPStatus.NOT_FOUND)
+                    return
                 if path == "/api/v1/camera/info":
                     self._send_json(
                         {
@@ -485,6 +533,34 @@ class GX10BrainServer:
                     self._send_json(
                         orch.set_remote_camera_source(str(body.get("remote_camera_url", "")))
                     )
+                    return
+
+                if path == "/api/v1/dashcam/start":
+                    self._send_json(
+                        orch.dashcam.start(
+                            segment_sec=body.get("segment_sec"),
+                            fps=body.get("fps"),
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/dashcam/stop":
+                    self._send_json(orch.dashcam.stop())
+                    return
+
+                if path == "/api/v1/dashcam/lock":
+                    cid = str(body.get("clip_id", "")).strip()
+                    reason = str(body.get("reason", "手动紧急锁定"))
+                    if cid:
+                        self._send_json(
+                            orch.dashcam.toggle_clip_lock(cid, locked=body.get("locked"), reason=reason)
+                        )
+                    else:
+                        self._send_json(orch.dashcam.lock_current(reason=reason))
+                    return
+
+                if path == "/api/v1/dashcam/delete":
+                    self._send_json(orch.dashcam.delete_clip(str(body.get("clip_id", ""))))
                     return
 
                 if path == "/api/v1/mode":

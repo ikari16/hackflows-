@@ -906,6 +906,40 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
           </div>
         </div>
 
+        <!-- 车载行车记录仪（与 15fps 实时流共享后置镜头，循环录影 + 碰撞/路障自动锁存） -->
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">车载行车记录仪（循环录影 · 急刹/碰撞/路障自动锁存 · 在线回放与 MP4 导出）</span>
+            <span class="sec-note mono" id="dashBadge">待机 · 0 段</span>
+          </div>
+          <div class="sec-body">
+            <div class="row" style="flex-wrap:wrap;">
+              <button class="danger" id="dashRecBtn" onclick="toggleDashcam()">开始循环录影 (12fps)</button>
+              <button class="amber" onclick="lockDashcamCurrent()">紧急锁定当前段</button>
+              <select id="dashSegSel" style="width:auto;min-width:120px;">
+                <option value="15">15 秒/段（演示快切）</option>
+                <option value="30" selected>30 秒/段（推荐）</option>
+                <option value="60">60 秒/段（长途）</option>
+              </select>
+              <button class="sm ghost" onclick="stopReplayMode()" id="dashStopPlayBtn" style="display:none;">退出回放</button>
+              <span class="mono" style="font-size:12px;color:var(--text-3);margin-left:auto;" id="dashStorageLbl">已用 0.00 MB</span>
+            </div>
+
+            <!-- 在线回放画幅（点击任意片段即可在本页零卡顿播放） -->
+            <div id="dashReplayBox" style="display:none;flex-direction:column;gap:8px;background:var(--bg);border:1px solid var(--line-strong);border-radius:10px;padding:10px;">
+              <div class="row" style="justify-content:space-between;">
+                <span class="mono" style="font-size:12px;color:var(--text);" id="dashReplayTitle">录像回放中</span>
+                <button class="sm ghost" onclick="stopReplayMode()">关闭回放</button>
+              </div>
+              <img id="dashReplayImg" src="" alt="行车记录仪回放" style="width:100%;max-width:560px;aspect-ratio:4/3;object-fit:cover;border-radius:8px;background:#000;border:1px solid var(--line);" />
+            </div>
+
+            <div id="dashClipsList" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="font-size:12.5px;color:var(--text-3);">暂无录像片段 —— 点击「开始循环录影」即可与 15fps 实时流同时录像，急刹/声振碰撞/路障预警自动永久锁定防覆盖。</div>
+            </div>
+          </div>
+        </div>
+
         <div class="section">
           <div class="sec-hd">
             <span class="sec-title">远距非标突发路障快速演练（展台一键演示）</span>
@@ -1029,6 +1063,7 @@ let curTuanziState = "idle";
 let curWakeStatus = "standby";
 let curPendingMuse = null;
 let curPatrolEnabled = false;
+let curDashRecording = false;
 let liveStreamActive = false;
 let liveFeedBusy = false;
 let lastAvatarSrc = "";
@@ -1425,6 +1460,99 @@ async function realCameraScanVeh() {
 function togglePatrolVeh() {
   doPost("/api/v1/hazard/patrol", {enabled: !curPatrolEnabled, interval_sec: 8}, curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检");
 }
+
+async function toggleDashcam() {
+  if (curDashRecording) {
+    await doPost("/api/v1/dashcam/stop", {}, "停止行车记录仪");
+  } else {
+    const seg = Number(document.getElementById("dashSegSel")?.value || 30);
+    await doPost("/api/v1/dashcam/start", {segment_sec: seg, fps: 12}, `开始循环录影 (${seg}s/段)`);
+  }
+}
+
+async function lockDashcamCurrent() {
+  await doPost("/api/v1/dashcam/lock", {reason: "手动紧急锁定"}, "紧急锁定录像");
+}
+
+async function toggleClipLock(cid) {
+  await doPost("/api/v1/dashcam/lock", {clip_id: cid, reason: "手动锁定"}, "切换锁定状态");
+}
+
+async function delDashClip(cid) {
+  await doPost("/api/v1/dashcam/delete", {clip_id: cid}, "删除录像");
+}
+
+function playDashClip(cid, timeStr, dur) {
+  const box = document.getElementById("dashReplayBox");
+  const img = document.getElementById("dashReplayImg");
+  const title = document.getElementById("dashReplayTitle");
+  const stopBtn = document.getElementById("dashStopPlayBtn");
+  if (box && img) {
+    box.style.display = "flex";
+    if (stopBtn) stopBtn.style.display = "inline-flex";
+    if (title) title.textContent = `▶ 正在回放 ${cid} (${timeStr} · ${dur}s)`;
+    img.src = `/api/v1/dashcam/play/${cid}?t=${Date.now()}`;
+  }
+}
+
+function stopReplayMode() {
+  const box = document.getElementById("dashReplayBox");
+  const img = document.getElementById("dashReplayImg");
+  const stopBtn = document.getElementById("dashStopPlayBtn");
+  if (img) img.src = "";
+  if (box) box.style.display = "none";
+  if (stopBtn) stopBtn.style.display = "none";
+}
+
+function renderDashcam(dc) {
+  if (!dc) return;
+  curDashRecording = Boolean(dc.recording);
+  const badge = document.getElementById("dashBadge");
+  const btn = document.getElementById("dashRecBtn");
+  const stor = document.getElementById("dashStorageLbl");
+  if (badge) {
+    if (curDashRecording) {
+      const lk = dc.current_locked ? ` · 已锁定(${dc.current_lock_reason || '紧急'})` : "";
+      badge.textContent = `● REC ${dc.current_duration_sec || 0}s (${dc.current_frames || 0}帧)${lk}`;
+      badge.style.color = "var(--danger)";
+    } else {
+      badge.textContent = `待机 · ${dc.clips_count || 0} 段 (${dc.locked_count || 0} 锁定)`;
+      badge.style.color = "var(--text-3)";
+    }
+  }
+  if (btn) {
+    btn.textContent = curDashRecording ? `停止录影 (● REC ${Math.floor(dc.current_duration_sec || 0)}s)` : "开始循环录影 (12fps)";
+    btn.className = curDashRecording ? "ok" : "danger";
+  }
+  if (stor) stor.textContent = `已用 ${dc.storage_mb || 0} MB · 循环上限 ${dc.max_normal_clips || 12} 段`;
+
+  const listEl = document.getElementById("dashClipsList");
+  if (!listEl) return;
+  const clips = dc.clips || [];
+  const sig = clips.map(c => `${c.id}:${c.locked}:${c.has_mp4}`).join("|");
+  if (listEl.dataset.sig === sig) return;
+  listEl.dataset.sig = sig;
+  listEl.innerHTML = clips.length ? clips.map(c => `
+    <div class="bridge-box" style="flex-direction:row;align-items:center;gap:12px;padding:9px 11px;flex-wrap:wrap;${c.locked ? 'border-color:rgba(230,149,53,0.6);' : ''}">
+      <img src="${c.thumb_url}" style="width:96px;height:68px;object-fit:cover;border-radius:6px;background:#000;border:1px solid var(--line);flex-shrink:0;cursor:pointer;" onclick="playDashClip('${c.id}','${c.time_str}',${c.duration_sec})" />
+      <div style="flex:1;min-width:170px;">
+        <div style="font-size:13px;font-weight:600;color:var(--text);">
+          ${c.locked ? '🔒 [紧急锁定] ' : ''}${c.time_str}
+          <span class="mono" style="font-size:11px;color:var(--text-3);font-weight:400;">${c.duration_sec}s · ${c.fps}fps · ${(c.size_bytes/1024/1024).toFixed(2)}MB</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-3);margin-top:3px;">
+          ${c.locked ? ('锁定原因：' + (c.lock_reason || '手动紧急锁存') + '（防循环覆盖）') : ('普通循环录像片段 · ' + c.id)}
+        </div>
+      </div>
+      <div class="row" style="flex-wrap:wrap;">
+        <button class="sm primary" onclick="playDashClip('${c.id}','${c.time_str}',${c.duration_sec})">▶ 回放</button>
+        <a href="${c.download_url}" download style="display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border-radius:6px;font-size:12px;text-decoration:none;background:var(--panel-2);border:1px solid var(--line-strong);color:var(--text);">⬇ MP4</a>
+        <button class="sm ${c.locked ? 'amber' : 'ghost'}" onclick="toggleClipLock('${c.id}')">${c.locked ? '解锁' : '锁定'}</button>
+        <button class="sm danger" onclick="delDashClip('${c.id}')">删</button>
+      </div>
+    </div>
+  `).join("") : '<div style="font-size:12.5px;color:var(--text-3);">暂无录像片段 —— 点击「开始循环录影」即可与 15fps 实时流同时录像，急刹/声振碰撞/路障预警自动永久锁定防覆盖。</div>';
+}
 async function refreshCamPreviewVeh(silent=false) {
   if (liveFeedBusy) return;
   liveFeedBusy = true;
@@ -1682,6 +1810,7 @@ async function refreshState() {
       }
       if (pt.recent_snapshots) renderCamStrip(pt.recent_snapshots);
     }
+    if (data.dashcam) renderDashcam(data.dashcam);
     if (data.wake_words) renderWake(data.wake_words);
 
     document.getElementById("museStateTxt").textContent = curPendingMuse ? `待授权：${curPendingMuse.title}` : "无待办事务";

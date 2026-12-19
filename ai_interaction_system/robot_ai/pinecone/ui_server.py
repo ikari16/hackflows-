@@ -1069,7 +1069,7 @@ class PineconeUIServer:
                 if self.path == "/api/ui_state":
                     self._proxy("GET", "/api/v1/state")
                     return
-                if self.path.startswith("/api/v1/camera/stream"):
+                if self.path.startswith("/api/v1/camera/stream") or self.path.startswith("/api/v1/dashcam/play/"):
                     self._proxy_stream(self.path)
                     return
                 if self.path.startswith("/api/v1/") or self.path == "/health":

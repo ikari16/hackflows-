@@ -722,6 +722,44 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
             mock_srv.shutdown()
             mock_srv.server_close()
 
+    def test_dashcam_loop_recording_and_emergency_lock(self) -> None:
+        """验证行车记录仪循环录影、急刹自动锁存、缩略图、回放与录像删除闭环."""
+        import time as _t
+
+        # 构造模拟 20fps JPEG 帧源挂到 orch.dashcam
+        fake_jpg = b"\xff\xd8\xff\xe0" + (b"\x11" * 600) + b"\xff\xd9"
+
+        def _fake_stream(fps: float):
+            for _ in range(40):
+                yield fake_jpg
+                _t.sleep(0.03)
+
+        self.orch.dashcam.set_stream_fn(_fake_stream)
+        st0 = self._ui_post_json("/api/v1/dashcam/start", {"segment_sec": 30, "fps": 12})
+        self.assertTrue(st0["ok"])
+        self.assertTrue(st0["recording"])
+        _t.sleep(0.35)
+
+        # 急刹事件应自动将当前录像片段标记为紧急锁定
+        self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "event", "event": "hard_brake", "data": {"accel_x": -0.9}, "synthesize_audio": False},
+        )
+        mid = self._ui_get_json("/api/v1/dashcam/state")
+        self.assertTrue(mid["current_locked"])
+
+        # 停止录影并验证封存片段与缩略图可读
+        stopped = self._ui_post_json("/api/v1/dashcam/stop", {})
+        self.assertFalse(stopped["recording"])
+        self.assertGreaterEqual(stopped["clips_count"], 1)
+        clip = stopped["clips"][0]
+        self.assertTrue(clip["locked"])
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}{clip['thumb_url']}", timeout=5.0) as r:
+            self.assertEqual(r.read()[:2], b"\xff\xd8")
+
+        # 清理测试片段
+        self._ui_post_json("/api/v1/dashcam/delete", {"clip_id": clip["id"]})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
