@@ -360,7 +360,7 @@ let curWakeStatus = "standby";
 let curPatrolEnabled = false;
 let lastExecTaskId = "";
 let lastExecCopyText = "";
-let lastSnapUrl = "";
+let lastSnapSeq = -1;
 
 function toast(msg) {
   const el = document.getElementById("toast");
@@ -611,9 +611,10 @@ async function refresh() {
     pBtn.className = curPatrolEnabled ? "ok" : "";
 
     const snap = patrol.last_snapshot_url || ui.last_snapshot_url || "";
-    if (snap && snap !== lastSnapUrl) {
-      lastSnapUrl = snap;
-      showCamImage(snap + "?t=" + Date.now(), patrol.last_summary || "最新实拍");
+    const seq = Number(patrol.snapshot_seq || 0);
+    if (snap && seq > 0 && seq !== lastSnapSeq) {
+      lastSnapSeq = seq;
+      showCamImage(snap + "?seq=" + seq + "&t=" + Date.now(), patrol.last_summary || `实拍 #${seq}`);
     }
 
     // Muse 手机桥
@@ -637,6 +638,15 @@ async function loadInitMeta() {
     const s = await (await fetch("/api/v1/settings")).json();
     if (s.muse_agent && s.muse_agent.webhook_url) {
       document.getElementById("hookUrl").value = s.muse_agent.webhook_url;
+    }
+    const ci = await (await fetch("/api/v1/camera/info")).json();
+    if (ci && ci.ok) {
+      if (ci.last_snapshot_url) {
+        lastSnapSeq = ci.snapshot_seq || 0;
+        showCamImage(ci.last_snapshot_url + "?t=" + Date.now(), ci.last_summary || "最新实拍");
+      } else if (ci.camera_available) {
+        showCamImage("/api/v1/camera/preview?t=" + Date.now(), "团子后置实景");
+      }
     }
   } catch (e) {}
 }

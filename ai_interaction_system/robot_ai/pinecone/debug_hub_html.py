@@ -188,6 +188,50 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
   }
   .mon-sub { font-size: 12px; color: var(--text-2); line-height: 1.45; min-height: 34px; }
 
+  /* 后置实景相机画幅（支持 USB / Wi-Fi 实拍回传 + 远景 ROI 参考框） */
+  .cam-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .cam-stage {
+    position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 10px;
+    background: #050608; border: 1px solid var(--line-strong); overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cam-stage img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cam-roi {
+    position: absolute; top: 22%; left: 8%; width: 84%; height: 56%;
+    border: 1.5px dashed rgba(243,245,248,0.52); border-radius: 6px;
+    pointer-events: none; transition: opacity 0.16s;
+  }
+  .cam-roi::after {
+    content: "远景道路 ROI 扫描区"; position: absolute; left: 6px; top: 4px;
+    font-size: 10px; font-family: var(--mono); color: rgba(243,245,248,0.78);
+    background: rgba(11,12,14,0.68); padding: 1px 6px; border-radius: 4px;
+  }
+  .cam-roi.off { opacity: 0; }
+  .cam-badge-tl, .cam-badge-tr {
+    position: absolute; top: 8px; padding: 3px 8px; border-radius: 6px;
+    font-family: var(--mono); font-size: 11px; color: var(--text);
+    background: rgba(11,12,14,0.78); border: 1px solid var(--line-strong);
+    backdrop-filter: blur(6px); pointer-events: none;
+  }
+  .cam-badge-tl { left: 8px; }
+  .cam-badge-tr { right: 8px; }
+  .cam-empty { color: var(--text-3); font-size: 12.5px; text-align: center; padding: 16px; }
+  .cam-strip { display: flex; gap: 8px; overflow-x: auto; padding-top: 2px; }
+  .cam-thumb {
+    flex: 0 0 92px; border-radius: 7px; overflow: hidden; cursor: pointer;
+    border: 1px solid var(--line); background: #000; text-align: left; padding: 0;
+    display: flex; flex-direction: column; min-height: auto;
+  }
+  .cam-thumb:hover { border-color: var(--inv-bg); }
+  .cam-thumb.danger { border-color: var(--danger); }
+  .cam-thumb img { width: 92px; height: 62px; object-fit: cover; display: block; }
+  .cam-thumb span {
+    font-size: 10px; color: var(--text-2); padding: 3px 5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;
+    background: var(--bg); font-family: var(--mono);
+  }
+  @media (max-width: 860px) { .cam-grid { grid-template-columns: 1fr; } }
+
   /* 按钮体系：克制高级（纯白实心为主操作，深灰 1px 描边为次操作） */
   button {
     appearance: none; font-family: inherit; font-size: 13px; font-weight: 500;
@@ -457,17 +501,36 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
         </div>
 
         <div class="overview-grid">
-          <!-- 左：实机 2.4 寸屏实时镜像监视器 -->
-          <div class="monitor">
-            <div class="mon-head">
-              <span>PINECAM 2.4" LIVE</span>
-              <span id="monStateCode">IDLE</span>
+          <!-- 左：实机 2.4 寸屏 + 团子后置实景相机双视窗 -->
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="monitor">
+              <div class="mon-head">
+                <span>PINECAM 2.4" LIVE</span>
+                <span id="monStateCode">IDLE</span>
+              </div>
+              <div class="mon-screen" id="monScreen" title="点击互动（摸头 / 敲木鱼）" onclick="onMonitorTap()">
+                <img id="monImg" src="/assets/skins/tuanzi/idle.png" alt="实时表情" />
+                <div class="mon-hud" id="monHud">喊「团子」唤醒 · 音量 80%</div>
+              </div>
+              <div class="mon-sub" id="monSub">系统就绪，等待语音唤醒或指令输入。</div>
             </div>
-            <div class="mon-screen" id="monScreen" title="点击互动（摸头 / 敲木鱼）" onclick="onMonitorTap()">
-              <img id="monImg" src="/assets/skins/tuanzi/idle.png" alt="实时表情" />
-              <div class="mon-hud" id="monHud">喊「团子」唤醒 · 音量 80%</div>
+
+            <div class="monitor">
+              <div class="mon-head">
+                <span>REAR CAMERA · 团子实景</span>
+                <span id="ovCamLink">Wi-Fi / USB</span>
+              </div>
+              <div class="cam-stage" style="cursor:pointer;" onclick="goView('vehicle')" title="点击进入大画幅拍照识别与巡检台">
+                <span class="cam-badge-tl" id="ovCamMeta">等待抓拍</span>
+                <img id="ovCamImg" src="" alt="团子后置实景" style="display:none;" />
+                <div class="cam-empty" id="ovCamEmpty">正在连接团子后置镜头...</div>
+              </div>
+              <div class="row" style="justify-content:space-between;">
+                <button class="sm primary" onclick="realCameraScanVeh()">拍照识别</button>
+                <button class="sm" onclick="refreshCamPreviewVeh()">刷新实景</button>
+                <button class="sm ghost" onclick="goView('vehicle')">巡检台 →</button>
+              </div>
             </div>
-            <div class="mon-sub" id="monSub">系统就绪，等待语音唤醒或指令输入。</div>
           </div>
 
           <!-- 右：高频操作主面板 -->
@@ -777,24 +840,67 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- ==================== 视图 4：车载安全演练 ==================== -->
+      <!-- ==================== 视图 4：车载安全演练与实景巡检 ==================== -->
       <div class="view" id="v-vehicle">
         <div class="section">
           <div class="sec-hd">
-            <span class="sec-title">松果后置真镜头前路预警（实拍推理 + 后台自动巡检）</span>
+            <span class="sec-title">团子后置相机实景 · 拍照识别与自动巡检台（Wi-Fi / USB 直收画面）</span>
             <span class="sec-note mono" id="vehPatrolBadge">巡检关闭</span>
           </div>
           <div class="sec-body">
-            <div class="row" style="flex-wrap:wrap;">
-              <button class="primary" id="vehRealScanBtn" onclick="realCameraScanVeh()">实拍扫描前路（真镜头）</button>
-              <button id="vehPatrolBtn" onclick="togglePatrolVeh()">开启自动巡检 (8s)</button>
-              <button class="sm ghost" onclick="refreshCamPreviewVeh()">仅刷新实拍图</button>
-              <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
+            <div class="cam-grid">
+              <div>
+                <div class="cam-stage">
+                  <img id="vehCamImg" src="" alt="团子后置实拍画面" style="display:none;" />
+                  <div class="cam-roi" id="vehCamRoi"></div>
+                  <span class="cam-badge-tl" id="vehCamLinkBadge">LINK: 检测中</span>
+                  <span class="cam-badge-tr" id="vehCamSeqBadge">SEQ #0</span>
+                  <div class="cam-empty" id="vehCamEmpty">正在接收团子后置相机画面，或点击右侧「拍照识别」即刻抓拍</div>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div class="g2">
+                  <button class="primary" id="vehRealScanBtn" onclick="realCameraScanVeh()">拍照并识别路障</button>
+                  <button id="vehPatrolBtn" onclick="togglePatrolVeh()">开启自动巡检 (8s)</button>
+                  <button id="vehLiveBtn" onclick="toggleLiveFeed()">开启实时回传 (2.5s)</button>
+                  <button class="ghost" onclick="refreshCamPreviewVeh()">手动刷新一帧</button>
+                </div>
+                <div class="row" style="flex-wrap:wrap;">
+                  <button class="sm ghost" id="vehRoiBtn" onclick="toggleRoiOverlay()">隐藏 ROI 框</button>
+                  <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
+                </div>
+
+                <div class="bridge-box" style="gap:6px;">
+                  <div class="bridge-title">
+                    <span>最新视觉识别结论</span>
+                    <span class="mono" style="font-size:11px;color:var(--text-3);" id="vehCamTime">--:--:--</span>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-2);line-height:1.5;" id="vehCamMeta">
+                    已就绪：点击「拍照并识别路障」或开启「自动巡检」，团子后置镜头拍到的画面会通过当前 Wi-Fi 或 USB 通道实时回传到左侧画幅。
+                  </div>
+                </div>
+
+                <div class="bridge-box" style="gap:7px;">
+                  <div class="bridge-title">
+                    <span>团子相机直连通道（Wi-Fi / USB 均可直收画面）</span>
+                    <span class="mono" style="font-size:11px;color:var(--ok);" id="camConnMode">本机直采</span>
+                  </div>
+                  <div class="mono" style="font-size:11px;color:var(--text-3);line-height:1.6;" id="camNetLinks">
+                    USB 直连：http://10.33.59.1:8090/debug · Wi-Fi：检测中...
+                  </div>
+                  <div class="row">
+                    <input type="text" id="remoteCamIn" placeholder="跨机拉流（可选）：填 10.33.59.1:8090 或松果 Wi-Fi IP，留空用本机镜头" />
+                    <button class="sm" onclick="saveRemoteCam()">切换源</button>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-              <img id="vehCamImg" src="" alt="后置实拍预览" style="display:none;width:210px;aspect-ratio:4/3;object-fit:cover;border-radius:8px;border:1px solid var(--line-strong);background:#000;" />
-              <div style="font-size:12.5px;color:var(--text-2);flex:1;min-width:180px;" id="vehCamMeta">
-                点击「实拍扫描前路」即可直接调用松果后置摄像头抓拍一帧，裁剪远景 ROI 并送入模型检测未标注路障。
+
+            <div>
+              <span class="lbl">最近实拍与巡检帧（点击可回看）</span>
+              <div class="cam-strip" id="vehCamStrip">
+                <span style="font-size:12px;color:var(--text-3);">暂无历史抓拍帧</span>
               </div>
             </div>
           </div>
@@ -923,8 +1029,11 @@ let curTuanziState = "idle";
 let curWakeStatus = "standby";
 let curPendingMuse = null;
 let curPatrolEnabled = false;
+let liveFeedTimer = null;
+let liveFeedBusy = false;
 let lastAvatarSrc = "";
-let lastVehSnap = "";
+let lastSnapSeq = -1;
+let showRoiBox = true;
 
 document.getElementById("sbHost").textContent = location.hostname || "PineCam";
 
@@ -1153,30 +1262,153 @@ async function loadMcpHub() {
 
 function setSkin(skin) { doPost("/api/v1/skin", {skin, synthesize_audio:false}, "SKIN"); }
 function applyMode(mode) { doPost("/api/v1/mode", {mode, synthesize_audio:false}, "MODE"); }
+
+function detectLinkLabel() {
+  const h = location.hostname || "";
+  if (h.startsWith("10.33.") || h.startsWith("169.254.")) return `USB 直连 · ${h}`;
+  if (h === "127.0.0.1" || h === "localhost") return `本机 · ${h}`;
+  return `Wi-Fi 局域网 · ${h || "PineCam"}`;
+}
+
+function applyCameraImageToViews(url, metaLabel, seqNum, byteLen) {
+  const bust = url.startsWith("blob:") ? url : (url + (url.includes("?") ? "&" : "?") + "t=" + Date.now());
+  const vimg = document.getElementById("vehCamImg");
+  const oimg = document.getElementById("ovCamImg");
+  if (vimg) {
+    vimg.src = bust;
+    vimg.style.display = "block";
+    const emp = document.getElementById("vehCamEmpty");
+    if (emp) emp.style.display = "none";
+  }
+  if (oimg) {
+    oimg.src = bust;
+    oimg.style.display = "block";
+    const oemp = document.getElementById("ovCamEmpty");
+    if (oemp) oemp.style.display = "none";
+  }
+  const kb = byteLen ? ` · ${(byteLen / 1024).toFixed(1)}KB` : "";
+  const linkTxt = detectLinkLabel() + kb;
+  const lb = document.getElementById("vehCamLinkBadge");
+  if (lb) lb.textContent = linkTxt;
+  const oLink = document.getElementById("ovCamLink");
+  if (oLink) oLink.textContent = detectLinkLabel();
+  const oMeta = document.getElementById("ovCamMeta");
+  if (oMeta) oMeta.textContent = metaLabel || `SEQ #${seqNum || 0}${kb}`;
+  const sb = document.getElementById("vehCamSeqBadge");
+  if (sb && seqNum !== undefined) sb.textContent = `SEQ #${seqNum}`;
+  const tm = document.getElementById("vehCamTime");
+  if (tm) tm.textContent = new Date().toTimeString().slice(0, 8);
+}
+
+function renderCamStrip(list) {
+  const el = document.getElementById("vehCamStrip");
+  if (!el) return;
+  if (!list || !list.length) {
+    el.innerHTML = '<span style="font-size:12px;color:var(--text-3);">暂无历史抓拍帧</span>';
+    return;
+  }
+  el.innerHTML = list.map(it => `
+    <button class="cam-thumb ${it.is_danger ? 'danger' : ''}" onclick="applyCameraImageToViews('${it.url}','${(it.label||'').replace(/'/g,'')}',${it.seq},${it.bytes||0})">
+      <img src="${it.url}?seq=${it.seq}" loading="lazy" />
+      <span>${it.time_str} ${it.label || ''}</span>
+    </button>
+  `).join("");
+}
+
+async function loadCameraInfo() {
+  try {
+    const info = await (await fetch("/api/v1/camera/info")).json();
+    if (!info || !info.ok) return;
+    const net = info.network || {};
+    const usb = (net.usb_ips && net.usb_ips.length) ? net.usb_ips.map(ip => `http://${ip}:8090/debug`).join(" / ") : "http://10.33.59.1:8090/debug";
+    const wifi = (net.wifi_ips && net.wifi_ips.length) ? net.wifi_ips.map(ip => `http://${ip}:8090/debug`).join(" / ") : location.origin + "/debug";
+    const nl = document.getElementById("camNetLinks");
+    if (nl) nl.textContent = `USB 直连：${usb}  |  Wi-Fi 联网：${wifi}`;
+    const cm = document.getElementById("camConnMode");
+    if (cm) cm.textContent = info.remote_camera_url ? `远程拉流 (${info.remote_camera_url})` : "松果本机镜头直采";
+    const rIn = document.getElementById("remoteCamIn");
+    if (rIn && !rIn.value && info.remote_camera_url) rIn.value = info.remote_camera_url;
+    if (info.recent_snapshots) renderCamStrip(info.recent_snapshots);
+    if (info.last_snapshot_url) {
+      lastSnapSeq = info.snapshot_seq || 0;
+      applyCameraImageToViews(info.last_snapshot_url, info.last_summary || "已同步实拍", info.snapshot_seq, info.last_capture_bytes);
+    } else if (info.camera_available) {
+      refreshCamPreviewVeh(true);
+    }
+  } catch (e) {}
+}
+
+async function saveRemoteCam() {
+  const val = document.getElementById("remoteCamIn").value.trim();
+  await doPost("/api/v1/camera/source", {remote_camera_url: val}, val ? "切换远程相机源" : "切回本机镜头");
+  loadCameraInfo();
+  refreshCamPreviewVeh(true);
+}
+
+function toggleRoiOverlay() {
+  showRoiBox = !showRoiBox;
+  const roi = document.getElementById("vehCamRoi");
+  const btn = document.getElementById("vehRoiBtn");
+  if (roi) roi.classList.toggle("off", !showRoiBox);
+  if (btn) btn.textContent = showRoiBox ? "隐藏 ROI 框" : "显示 ROI 框";
+}
+
+function toggleLiveFeed() {
+  const btn = document.getElementById("vehLiveBtn");
+  if (liveFeedTimer) {
+    clearInterval(liveFeedTimer);
+    liveFeedTimer = null;
+    if (btn) { btn.textContent = "开启实时回传 (2.5s)"; btn.className = ""; }
+    toast("已停止连续画面回传");
+  } else {
+    refreshCamPreviewVeh(true);
+    liveFeedTimer = setInterval(() => {
+      if (!liveFeedBusy) refreshCamPreviewVeh(true);
+    }, 2500);
+    if (btn) { btn.textContent = "停止实时回传中..."; btn.className = "ok"; }
+    toast("已开启团子后置镜头连续画面回传 (2.5s/帧)");
+  }
+}
+
 async function realCameraScanVeh() {
   const b = document.getElementById("vehRealScanBtn");
-  b.textContent = "真镜头抓拍分析中..."; b.disabled = true;
+  if (b) { b.textContent = "团子实拍分析中..."; b.disabled = true; }
   try {
     const data = await doPost("/api/v1/hazard/scan", {synthesize_audio:false}, "真镜头扫描");
-    const img = document.getElementById("vehCamImg");
-    const url = (data && data.snapshot_url) ? (data.snapshot_url + "?t=" + Date.now()) : ("/api/v1/camera/preview?t=" + Date.now());
-    img.src = url; img.style.display = "block";
-    if (data && data.hazard_result) {
-      const hr = data.hazard_result;
+    const hr = data && data.hazard_result;
+    const url = (data && data.snapshot_url) ? data.snapshot_url : "/api/v1/camera/preview";
+    lastSnapSeq = (data && data.snapshot_seq) || (lastSnapSeq + 1);
+    applyCameraImageToViews(url, hr ? `${hr.label_zh} · ${hr.latency_ms}ms` : "实拍完成", lastSnapSeq);
+    if (hr) {
       document.getElementById("vehCamMeta").textContent = `实拍结果：${hr.label_zh} · 耗时 ${hr.latency_ms}ms · 引擎 ${hr.engine} — ${hr.detail}`;
     }
+    loadCameraInfo();
   } finally {
-    b.textContent = "实拍扫描前路（真镜头）"; b.disabled = false;
+    if (b) { b.textContent = "拍照并识别路障"; b.disabled = false; }
   }
 }
 function togglePatrolVeh() {
   doPost("/api/v1/hazard/patrol", {enabled: !curPatrolEnabled, interval_sec: 8}, curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检");
 }
-function refreshCamPreviewVeh() {
-  const img = document.getElementById("vehCamImg");
-  img.src = "/api/v1/camera/preview?t=" + Date.now();
-  img.style.display = "block";
-  toast("已抓拍最新前视画面");
+async function refreshCamPreviewVeh(silent=false) {
+  if (liveFeedBusy) return;
+  liveFeedBusy = true;
+  try {
+    const resp = await fetch("/api/v1/camera/preview?t=" + Date.now(), {cache: "no-store"});
+    if (resp.ok) {
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const prev = window._lastBlobUrl;
+      window._lastBlobUrl = objUrl;
+      applyCameraImageToViews(objUrl, "实时实景帧", lastSnapSeq + 1, blob.size);
+      if (prev) setTimeout(() => URL.revokeObjectURL(prev), 3000);
+      if (!silent) toast(`已收到团子后置实拍画面 (${(blob.size / 1024).toFixed(1)}KB)`);
+    }
+  } catch (e) {
+    if (!silent) toast("获取画面失败", true);
+  } finally {
+    liveFeedBusy = false;
+  }
 }
 function knockMoku() {
   const m = document.getElementById("monScreen");
@@ -1403,10 +1635,15 @@ async function refreshState() {
       pbtn.className = curPatrolEnabled ? "ok" : "";
     }
     const snap = pt.last_snapshot_url || ui.last_snapshot_url || "";
-    if (snap && snap !== lastVehSnap) {
-      lastVehSnap = snap;
-      const vimg = document.getElementById("vehCamImg");
-      if (vimg) { vimg.src = snap + "?t=" + Date.now(); vimg.style.display = "block"; }
+    const seq = Number(pt.snapshot_seq || 0);
+    if (snap && seq > 0 && seq !== lastSnapSeq) {
+      lastSnapSeq = seq;
+      applyCameraImageToViews(snap, pt.last_summary || "自动巡检同步", seq, pt.last_capture_bytes);
+      if (pt.last_summary) {
+        const metaEl = document.getElementById("vehCamMeta");
+        if (metaEl) metaEl.textContent = `最新巡检/实拍：${pt.last_summary} · 引擎 ${pt.last_engine || "-"}`;
+      }
+      if (pt.recent_snapshots) renderCamStrip(pt.recent_snapshots);
     }
     if (data.wake_words) renderWake(data.wake_words);
 
@@ -1440,6 +1677,7 @@ async function refreshState() {
 
 loadSettingsOnce();
 loadMcpHub();
+loadCameraInfo();
 refreshState();
 setInterval(refreshState, 1400);
 </script>

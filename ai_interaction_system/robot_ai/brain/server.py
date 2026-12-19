@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import shutil
+import socket
 import subprocess
 import threading
 import urllib.parse
@@ -39,6 +41,29 @@ class GX10BrainServer:
         self._thread: Optional[threading.Thread] = None
         self._speaker_volume_pct: int = 80
         self.orchestrator.set_volume_callback(self._set_hw_speaker_volume)
+
+    def _discover_network_links(self) -> Dict[str, Any]:
+        """枚举本机 USB 网卡 (如 10.33.59.1) 与 Wi-Fi/局域网 IPv4，便于控制台展示直连通道."""
+        ips: list[str] = []
+        try:
+            out = subprocess.check_output(["ip", "-4", "addr", "show"], text=True, timeout=1.5)
+            for m in re.finditer(r"inet\s+(\d+\.\d+\.\d+\.\d+)/", out):
+                ip = m.group(1)
+                if not ip.startswith("127.") and ip not in ips:
+                    ips.append(ip)
+        except Exception:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.connect(("8.8.8.8", 80))
+                ip = s.getsockname()[0]
+                s.close()
+                if ip and not ip.startswith("127."):
+                    ips.append(ip)
+            except Exception:
+                pass
+        usb_ips = [ip for ip in ips if ip.startswith("10.33.") or ip.startswith("169.254.")]
+        wifi_ips = [ip for ip in ips if ip not in usb_ips]
+        return {"all_ips": ips, "usb_ips": usb_ips, "wifi_ips": wifi_ips}
 
     def _set_hw_speaker_volume(self, pct: int) -> int:
         pct = max(0, min(100, int(pct)))
@@ -89,6 +114,7 @@ class GX10BrainServer:
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(raw)
@@ -132,6 +158,14 @@ class GX10BrainServer:
                     return
                 if path == "/api/v1/modes":
                     self._send_json(orch.get_scenario_modes_payload())
+                    return
+                if path == "/api/v1/camera/info":
+                    self._send_json(
+                        {
+                            **orch.get_hazard_patrol_state(),
+                            "network": srv._discover_network_links(),
+                        }
+                    )
                     return
                 if path == "/api/v1/camera/preview":
                     jpeg = orch.capture_live_preview_jpeg()
@@ -376,6 +410,12 @@ class GX10BrainServer:
                             enabled=bool(body.get("enabled", False)),
                             interval_sec=body.get("interval_sec"),
                         )
+                    )
+                    return
+
+                if path == "/api/v1/camera/source":
+                    self._send_json(
+                        orch.set_remote_camera_source(str(body.get("remote_camera_url", "")))
                     )
                     return
 

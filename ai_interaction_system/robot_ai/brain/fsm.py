@@ -198,6 +198,11 @@ class InteractionOrchestrator:
         self.last_patrol_summary: str = ""
         self.last_patrol_engine: str = ""
         self.patrol_scan_count: int = 0
+        self.snapshot_seq: int = 0
+        self.last_capture_bytes: int = 0
+        self.last_capture_at: float = 0.0
+        self.recent_snapshots: List[Dict[str, Any]] = []
+        self.remote_camera_url: str = ""
         self._patrol_busy: bool = False
         self._volume_cb: Optional[Callable[[int], int]] = None
 
@@ -440,6 +445,21 @@ class InteractionOrchestrator:
     def _capture_camera_if_available(self, provided_jpeg: Optional[bytes] = None) -> Optional[bytes]:
         if provided_jpeg:
             return provided_jpeg
+        # 若配置了远程松果相机源（如 Mac 通过 USB 10.33.59.1 或 Wi-Fi 拉取松果实时画面）
+        remote_url = self.remote_camera_url.strip()
+        if remote_url:
+            try:
+                from robot_ai.net_utils import urlopen_smart
+
+                target = remote_url.rstrip("/")
+                if not target.endswith("/api/v1/camera/preview"):
+                    target = f"{target}/api/v1/camera/preview"
+                with urlopen_smart(target, timeout=6.0) as resp:
+                    data = resp.read()
+                    if data and data[:2] == b"\xff\xd8":
+                        return data
+            except Exception as exc:
+                logger.warning("远程松果相机源抓拍失败 (%s): %s", remote_url, exc)
         if self.camera_capture_fn is not None:
             try:
                 return self.camera_capture_fn()
@@ -572,13 +592,46 @@ class InteractionOrchestrator:
     def set_volume_callback(self, cb: Callable[[int], int]) -> None:
         self._volume_cb = cb
 
+    def set_remote_camera_source(self, base_url: str) -> Dict[str, Any]:
+        """设置或清空远程松果相机源 URL（支持 USB 10.33.59.1 或 Wi-Fi IP，留空则使用本机后置摄像头）."""
+        val = str(base_url or "").strip()
+        if val and not val.startswith("http://") and not val.startswith("https://"):
+            val = f"http://{val}"
+        with self._lock:
+            self.remote_camera_url = val
+        return self.get_hazard_patrol_state()
+
+    def _record_snapshot_meta(self, url: str, byte_len: int, label: str, is_danger: bool = False) -> int:
+        with self._lock:
+            self.snapshot_seq += 1
+            seq = self.snapshot_seq
+            self.last_snapshot_url = url
+            self.ui_frame.last_snapshot_url = url
+            self.last_capture_bytes = int(byte_len)
+            self.last_capture_at = time.time()
+            entry = {
+                "seq": seq,
+                "url": url,
+                "bytes": int(byte_len),
+                "label": label,
+                "is_danger": bool(is_danger),
+                "time_str": time.strftime("%H:%M:%S", time.localtime()),
+            }
+            self.recent_snapshots.insert(0, entry)
+            self.recent_snapshots = self.recent_snapshots[:8]
+            return seq
+
     def capture_live_preview_jpeg(self) -> Optional[bytes]:
         """抓取一帧后置实景并覆写 latest_road.jpg，供手机伴侣页与调试台实时预览."""
         jpeg = self._capture_camera_if_available(None)
         if jpeg:
             fname = self.journal.save_latest_preview(jpeg)
-            with self._lock:
-                self.last_snapshot_url = f"/api/v1/snapshots/{fname}"
+            self._record_snapshot_meta(
+                url=f"/api/v1/snapshots/{fname}",
+                byte_len=len(jpeg),
+                label="实时画面回传",
+                is_danger=False,
+            )
             return jpeg
         existing = self.journal.get_snapshot_path("latest_road.jpg")
         return existing.read_bytes() if existing is not None else None
@@ -589,13 +642,18 @@ class InteractionOrchestrator:
                 "ok": True,
                 "enabled": self.patrol_enabled,
                 "interval_sec": self.patrol_interval_sec,
-                "camera_available": self.camera_capture_fn is not None,
+                "camera_available": (self.camera_capture_fn is not None) or bool(self.remote_camera_url),
+                "remote_camera_url": self.remote_camera_url,
                 "busy": self._patrol_busy,
                 "scan_count": self.patrol_scan_count,
+                "snapshot_seq": self.snapshot_seq,
+                "last_capture_bytes": self.last_capture_bytes,
+                "last_capture_at": self.last_capture_at,
                 "last_patrol_at": self.last_patrol_at,
                 "last_summary": self.last_patrol_summary,
                 "last_engine": self.last_patrol_engine,
                 "last_snapshot_url": self.last_snapshot_url,
+                "recent_snapshots": list(self.recent_snapshots),
             }
 
     def set_hazard_patrol(
@@ -743,14 +801,18 @@ class InteractionOrchestrator:
             if jpeg:
                 fname = self.journal.save_latest_preview(jpeg)
                 snap_url = f"/api/v1/snapshots/{fname}"
-                with self._lock:
-                    self.last_snapshot_url = snap_url
-                    self.ui_frame.last_snapshot_url = snap_url
+                self._record_snapshot_meta(
+                    url=snap_url,
+                    byte_len=len(jpeg),
+                    label=f"巡检 · {result.label_zh}",
+                    is_danger=False,
+                )
             return {
                 "ok": True,
                 "from_patrol": True,
                 "hazard_result": result.to_dict(),
                 "snapshot_url": snap_url,
+                "snapshot_seq": self.snapshot_seq,
                 "ui_state": self.ui_frame.to_dict(),
             }
 
@@ -765,7 +827,15 @@ class InteractionOrchestrator:
             snapshot_jpeg=jpeg,
             journal_category="hard_brake" if is_danger else "vision",
         )
+        if jpeg and res.get("snapshot_url"):
+            self._record_snapshot_meta(
+                url=str(res["snapshot_url"]),
+                byte_len=len(jpeg),
+                label=result.label_zh,
+                is_danger=is_danger,
+            )
         res["hazard_result"] = result.to_dict()
+        res["snapshot_seq"] = self.snapshot_seq
         res["from_patrol"] = from_patrol
         return res
 
