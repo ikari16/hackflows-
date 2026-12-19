@@ -18,10 +18,13 @@ pkill -f "pineacam_face_display.py" 2>/dev/null || true
 pkill -f "start_car_node.py" 2>/dev/null || true
 sleep 1.5
 
-echo "[2/5] 生成防自打断、高清晰音量(80)的 /root/o5_config.json（注入 8 个车载与四皮肤工具）..."
-python3 "${STAR_DIR}/scripts/setup_pineacam_o5.py" --volume 80
-amixer -c 0 sset 'TX LEFT DIG GAIN' 24 >/dev/null 2>&1 || true
-amixer -c 0 sset 'TX RIGHT DIG GAIN' 24 >/dev/null 2>&1 || true
+echo "[2/5] 生成防误触近场+高清晰音量(92)的 /root/o5_config.json（注入 8 个车载与四皮肤工具）..."
+python3 "${STAR_DIR}/scripts/setup_pineacam_o5.py" --volume 92 --input-volume 62
+amixer -c 0 sset 'TX LEFT DIG GAIN' 28 >/dev/null 2>&1 || true
+amixer -c 0 sset 'TX RIGHT DIG GAIN' 28 >/dev/null 2>&1 || true
+amixer -c 0 sset 'RX LEFT ANA GAIN' 36 >/dev/null 2>&1 || true
+amixer -c 0 sset 'RX RIGHT ANA GAIN' 36 >/dev/null 2>&1 || true
+amixer -c 0 sset 'ADC MUTE' on >/dev/null 2>&1 || true
 
 echo "[3/5] 启动最新 StarCone 伴侣服务（8080 工具网关 + 8090 四皮肤网页）..."
 nohup python3 "${STAR_DIR}/scripts/start_car_node.py" --harness-companion --esp32 simulator > /tmp/starcone.log 2>&1 < /dev/null &

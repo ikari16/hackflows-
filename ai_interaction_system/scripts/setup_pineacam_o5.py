@@ -32,7 +32,8 @@ def generate_o5_config(
     enable_background: bool = False,
     amap_key: str = "",
     voice: str = "builtin:zh-female-bright.wav",
-    output_volume: Optional[int] = 80,
+    output_volume: Optional[int] = 92,
+    input_volume: Optional[int] = 62,
     auto_start: bool = True,
     display_feeder_path: str = "/root/starcone/scripts/starcone_display_feeder.py",
     anti_self_interrupt: bool = True,
@@ -50,12 +51,16 @@ def generate_o5_config(
     audio = cfg.setdefault("audio", {})
     if output_volume is not None:
         audio["outputVolume"] = max(5, min(100, int(output_volume)))
+    if input_volume is not None:
+        audio["inputVolume"] = max(10, min(100, int(input_volume)))
+    # 关闭远场自动增益(nearAgc)，避免展厅/车厢把远处闲聊声放大触发误唤醒
+    audio["nearAgc"] = False
     if anti_self_interrupt:
         # 防止板端扬声器残余回声/环境底噪在播报中途触发 [打断] 清空播报缓冲
         audio["micGateWhilePlaying"] = True
         audio["residualEchoGuard"] = True
         audio["gateTailMs"] = 420
-        audio["micDuckWhilePlaying"] = 0.1
+        audio["micDuckWhilePlaying"] = 0.08
 
     if enable_background:
         mem = cfg.setdefault("foregroundMemory", {})
@@ -89,7 +94,8 @@ def main() -> None:
     parser.add_argument("--starcone-url", type=str, default="http://127.0.0.1:8080", help="本机 StarCone 服务地址")
     parser.add_argument("--amap-key", type=str, default="", help="可选：高德地图 Web Key")
     parser.add_argument("--voice", type=str, default="builtin:zh-female-bright.wav", help="O5 内置音色")
-    parser.add_argument("--volume", type=int, default=80, help="扬声器音量 0-100 (默认 80，开启防自打断门控后可大声清晰播报)")
+    parser.add_argument("--volume", type=int, default=92, help="扬声器软件音量 0-100 (默认 92，配合触屏硬件音量实时微调)")
+    parser.add_argument("--input-volume", type=int, default=62, help="麦克风输入增益 10-100 (默认 62，近场防旁边闲聊误触)")
     parser.add_argument("--enable-background", action="store_true", help="开启后台多步委派（需在 /settings 配好支持 FC 的模型商或 GX10）")
     parser.add_argument("--no-auto-start", action="store_true", help="关闭进入 O5 自动开始会话")
     parser.add_argument("--default-ui", action="store_true", help="使用 O5 原厂拍摄预览界面（或无头模式）")
@@ -110,6 +116,7 @@ def main() -> None:
         amap_key=args.amap_key,
         voice=args.voice,
         output_volume=args.volume,
+        input_volume=args.input_volume,
         auto_start=not args.no_auto_start,
         display_feeder_path="" if args.default_ui else "/root/starcone/scripts/starcone_display_feeder.py",
         anti_self_interrupt=not args.allow_barge_in,
@@ -119,8 +126,9 @@ def main() -> None:
     args.output.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[OK] 已成功写入松果 O5 Harness 配置: {args.output}")
     print(
-        f"     音色: {merged['foreground']['voice']} | 音量: {merged.get('audio', {}).get('outputVolume')} "
-        f"| 防自打断门控: {merged.get('audio', {}).get('micGateWhilePlaying')}"
+        f"     音色: {merged['foreground']['voice']} | 播报音量: {merged.get('audio', {}).get('outputVolume')} "
+        f"| 近场麦增益: {merged.get('audio', {}).get('inputVolume')} | nearAgc: {merged.get('audio', {}).get('nearAgc')} "
+        f"| 防自打断: {merged.get('audio', {}).get('micGateWhilePlaying')}"
     )
     print(f"     已注入 {len(merged['tools']['custom']['http'])} 个 StarCone 车载与四皮肤自定义 HTTP 工具！")
 
