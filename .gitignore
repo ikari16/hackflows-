@@ -25,6 +25,7 @@ cache/
 *.wav
 *.mp3
 *.onnx
+!ai_interaction_system/assets/edge_models/hazard_edge_v1.onnx
 *.bin
 *.safetensors
 
