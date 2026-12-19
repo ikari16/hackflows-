@@ -1,6 +1,6 @@
 # StarCone 星果 · 项目现状全盘梳理与下一步落地路线图
 
-> **更新日期**：2026-12-19 | **维护人**：`ik76`（成员4 · AI 交互与端云协同）
+> **更新日期**：2026-12-19 | **维护人**：`ik76`（成员4 · AI 交互系统、产品差异化构想、BOM 与专利布局）
 > **文档目标**：把到目前为止做过的所有代码、实机验证结果、尚未真正落地的差距、以及接下来按优先级一步步怎么推进，彻底理清楚，告别开发节奏混乱。
 
 ---
@@ -39,6 +39,9 @@
 - [test_end_to_end.py](../ai_interaction_system/tests/test_end_to_end.py)：11 项全链路单元与端到端自动化测试（`11/11 OK`，约 2.6 秒完成）。
 - [mobile_app_html.py](../ai_interaction_system/robot_ai/pinecone/mobile_app_html.py)（`/app`）：车主手机伴侣页，内置 4 大一键场景模式、实时 Muse 手机消息接收桥（授权即叮咚提示 + `sms:` / 一键复制发微信 / 高德 / 美团 + Webhook）与后置实拍画面预览。
 - [install_pineacam_app.sh](../ai_interaction_system/scripts/install_pineacam_app.sh)：已实机注册松果原厂桌面应用图标 `/maixapp/apps/starcone_copilot/`（「星果副驾」`128x128` 图标），脱离电脑 SSH 一键点开启动。
+
+### 5. 产品差异化构想、低成本 BOM 与 3+1 专利护城河（`ik76` 主导完成）
+- [PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md)：完成 2025–2026 在售竞品对标（极氪 EVA / CAMI o2 / 70迈 / Meta Muse / 便携智慧屏）、“燃油车 AI 行动副驾”无云台差异化产品定型、¥150~¥220 量产 BOM 与 ¥399~¥499 零售价测算，以及 **3 项核心发明专利 + 1 项实用新型专利**保护布局。
 
 ---
 

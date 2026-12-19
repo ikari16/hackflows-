@@ -10,7 +10,7 @@
 - 比赛现场请在手机浏览器打开并收藏：**`http://<松果IP>:8090/debug`**
 - 手机端底部 5 标签（`总览` / `唤醒` / `Muse` / `演练` / `系统`）可单手静默切换皮肤、调音量、改自定义唤醒词、一键演练山体滑坡/Muse/熄火清单，兼顾现场展示与嘈杂环境保底。
 
-## 3. PPT 与答辩素材直取目录
-- 竞品对标、¥399~¥499 低成本 BOM 与 **3+1 专利护城河**：[`../docs/PRODUCT_STRATEGY_AND_PATENTS.md`](../docs/PRODUCT_STRATEGY_AND_PATENTS.md)
+## 3. PPT 视觉排版参考素材（来自 `ik76` 输出文档）
+- 竞品对标、产品差异化构想、¥399~¥499 低成本 BOM 与 **3+1 专利护城河**（作者：`ik76`）：[`../docs/PRODUCT_STRATEGY_AND_PATENTS.md`](../docs/PRODUCT_STRATEGY_AND_PATENTS.md)
 - 四幕黄金路演脚本与 1 对 1 联调清单：[`../docs/TEAM_WORKFLOW_AND_HANDOFF.md`](../docs/TEAM_WORKFLOW_AND_HANDOFF.md)
 - 当前真实落地进度与待收口清单：[`../docs/PROJECT_STATUS_AND_ROADMAP.md`](../docs/PROJECT_STATUS_AND_ROADMAP.md)

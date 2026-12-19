@@ -14,13 +14,14 @@
 | **板端 NPU 离线语音唤醒词** | ✅ 已真机跑通 | 基于 `am_3332_192_int8.mud`（7.2MB）+ 20,888 汉字拼音库；**默认唤醒词「团子」**，支持任意中文词 0.5 秒热重载，旁人闲聊 0 误触发 | 现场人声实测微调阈值（`0.20~0.45`） |
 | **O5 Harness 语音对话 + 8 工具** | ✅ 已真机跑通 | 松果 1.1.12 官方 `o5-harness-rs`（MiniCPM-o 5）与 StarCone 8 个自定义 HTTP 工具打通，换肤/木鱼/控灯/记物品闭环已验证 | 优化连续多轮口语工具命中率 |
 | **成员5 四皮肤动态视觉联动** | ✅ 已真机跑通 | 团子 / 紫金灭霸 / 抽象奶蛙 / 永雏塔菲（46 张 PNG + `/tuanzi` 动态网页 + 2.4 寸屏实时同步），`OBSTACLE` 最高优先级锁定 + 持久木鱼态 | 与成员5联调演练最终展示节奏 |
-| **手机/电脑集成控制台 `/debug`** | ✅ 已真机跑通 | 哑光工业风控制台（电脑左侧栏 + 手机底部 5 标签），集成皮肤/音量/唤醒词/演练/日志/模型热切 | 补一层面向普通用户的“极简一键引导” |
-| **松果硬件音量实时调节** | ✅ 已真机跑通 | 2.4 寸屏 & `/debug` 网页直接调用 ALSA `TX DIG GAIN`，零重启秒生效 | — |
+| **手机/电脑集成控制台 `/debug` & `/app`** | ✅ 已真机跑通 | `/app` 车主极简伴侣页（4 大一键场景模式 + 实时 Muse 手机消息接收桥）+ `/debug` 专业工业风调试台 | 现场手机扫码即可一键体验 |
+| **松果原厂桌面一键启动图标** | ✅ 已真机跑通 | `/maixapp/apps/starcone_copilot/`（「星果副驾」图标已注册进桌面，脱离电脑 SSH 一键点开，支持 `--autostart`） | — |
+| **松果硬件音量实时调节** | ✅ 已真机跑通 | 2.4 寸屏、`/app` & `/debug` 网页直接调用 ALSA `TX DIG GAIN`，零重启秒生效 | — |
 | **联网导航（高德 Web API）** | 🟡 差真实 Key | 代码已完整接入高德驾车路径规划与 POI 检索（无 Key 自动走高速路网兜底） | 在 `/debug` 或 `/settings` 填入高德 Web Key 实测真路线 |
-| **类 Muse 手机联动** | 🟡 差真机通道配通 | 已完成 MPU6050 驾驶负荷门控、挥手授权状态机、Webhook 推送器与 `/debug` 手机 `sms:/高德/美团` 协议桥 | 填入 Bark / 飞书 Webhook 或安卓 MacroDroid 跑通真手机弹窗 |
-| **远距非标路障真实触发** | 🟡 缺自动视觉巡检 | 模拟预警 + 最高优先级锁定 + VLM ROI 检测代码已就绪；当前 KWS 待机模式下尚未自动定时抓拍前路 | 接入后置镜头定时/语音触发真图扫描 + 实拍滑坡/倒树图片实测 |
-| **ESP32-S3 实体传感器联调** | ⏳ 等硬件到货 | 完整 JSON Lines V2 协议、模拟器与可直接烧录参考固件 `.ino` 已就绪（当前以 `--esp32 simulator` 运行） | 硬件到货后切 `--esp32 serial` 与成员3串口联调 |
-| **华硕 GX10 私有云 / LoRA** | ⏳ 可选扩展 | 多模型商热切接口与 `training/` 路障微调数据脚本已就绪 | 有空余时间后对接 GX10 Ollama 地址演示私有大脑 |
+| **类 Muse 手机联动** | ✅ 网页真机桥已通 | MPU6050/6500 驾驶负荷门控 + 挥手授权 + `/app` 实时叮咚消息卡（`sms:` / 一键复制发微信 / 高德 / 美团）+ Webhook 推送器 | 选填 Bark / 飞书 Webhook 可实现手机锁屏弹窗 |
+| **远距非标路障真实触发** | ✅ 真镜头抓拍已通 | 松果后置真镜头子进程安全抓拍（`640×480` RGB 实测通过）+ 8s 定时巡检开关 + `OBSTACLE` 最高优先级锁定 | 填 MAP 个人 API Key 或连华硕 GX10 微调上线真实滑坡/倒树 VLM 识别 |
+| **ESP32-S3 实体传感器联调** | ⏳ 等硬件到货 | 完整 JSON Lines V2.2 协议、模拟器与可直接烧录参考固件 `.ino`（兼容 MPU6050/MPU6500 + KY-037）已就绪 | 硬件到货后切 `--esp32 serial` 与成员3串口联调 |
+| **华硕 GX10 私有云 / LoRA** | ⏳ 待连机微调 | 多模型商热切接口、`GX10_HAZARD_FINETUNE_GUIDE.md` 与 `training/` 路障微调脚本已就绪 | GX10 连 Mac 后执行 6 类长尾路障 LoRA 微调 |
 
 > 完整模块清单、差距分析与按小时拆分的下一步行动计划请看：**[项目现状审计与下一步落地路线图](./docs/PROJECT_STATUS_AND_ROADMAP.md)**。
 
@@ -35,8 +36,8 @@ hackflows-/
 │   ├── PROJECT_STATUS_AND_ROADMAP.md          # 现状全盘梳理、ik76 交付清单、未落地痛点与下一步行动计划
 │   ├── ARCHITECTURE_AND_PROTOCOL.md           # V2.1 系统整体架构、外设独占规范与 ESP32 JSON Lines V2 协议
 │   ├── API_AND_INTERFACE_SPEC.md              # 全量 HTTP REST API、8 个 O5 工具、唤醒词/音量/导航/手机联动接口文档
-│   ├── TEAM_WORKFLOW_AND_HANDOFF.md           # 五人分工重排与 1 对 1 交接包（含各自验收命令与路演剧本）
-│   └── PRODUCT_STRATEGY_AND_PATENTS.md        # 竞品对标、¥399 BOM 账本与 3+1 专利护城河方案
+│   ├── TEAM_WORKFLOW_AND_HANDOFF.md           # 五人分工与 1 对 1 交接包（含各自验收命令与路演剧本）
+│   └── PRODUCT_STRATEGY_AND_PATENTS.md        # 【成员4 ik76】产品差异化构想、¥399 BOM 成本账本与 3+1 专利护城河方案
 ├── ai_interaction_system/                     # 【成员4 ik76】车端 AI 交互核心代码、板端脚本与测试
 │   ├── README.md                              # AI 子系统开发与板端运维手册
 │   ├── config/config.json                     # 多模型商预设（松果 MAP 优先）、传感器阈值与系统参数
@@ -93,7 +94,8 @@ ssh root@192.168.43.23 "bash /root/starcone/scripts/restore_launcher.sh"
 ```
 
 ### 3. 手机 / 电脑浏览器访问入口（同源反代 `/api/*`，局域网零跨域）
-- **集成控制台（推荐 · 手机/电脑自适应）**：`http://<松果IP>:8090/debug`（别名 `/console`）
+- **车主极简手机伴侣页（日常与演示首选）**：`http://<松果IP>:8090/app`
+- **专业一体化调试台（手机/电脑自适应）**：`http://<松果IP>:8090/debug`（别名 `/console`）
 - **四皮肤动态大屏（成员5交付包实时同步）**：`http://<松果IP>:8090/tuanzi`
 - **完整配置与唤醒词/下车清单管理**：`http://<松果IP>:8090/settings`
 - **纯享副驾大眼睛屏**：`http://<松果IP>:8090/face`
@@ -112,5 +114,5 @@ ssh root@192.168.43.23 "bash /root/starcone/scripts/restore_launcher.sh"
 | **[全量 API、工具与外部联动接口规范](./docs/API_AND_INTERFACE_SPEC.md)** | 全体研发 / 手机联调 | 24 个 HTTP 接口、8 个 O5 工具、唤醒词/音量/导航/Muse 手机桥接入规范 |
 | **[系统架构与 ESP32 V2 通信协议](./docs/ARCHITECTURE_AND_PROTOCOL.md)** | `stefan` / `北辰浅港` / `晴天` | 端云手机拓扑、松果外设独占约束、ESP32 JSON Lines V2 完整帧定义 |
 | **[五人团队分工与 1 对 1 交接手册](./docs/TEAM_WORKFLOW_AND_HANDOFF.md)** | 全体 5 名成员 | 给每位队友的明确输入/输出交接清单、联调验收命令与路演 4 幕剧本 |
-| **[产品差异化、BOM 与 3+1 专利白皮书](./docs/PRODUCT_STRATEGY_AND_PATENTS.md)** | `济宁下小雨` / `stefan` | 竞品对比、定价与低成本 BOM、3 项发明 + 1 项实用新型专利交底骨架 |
+| **[产品差异化、BOM 与 3+1 专利白皮书](./docs/PRODUCT_STRATEGY_AND_PATENTS.md)** | 主笔：`ik76`（供全员及 PPT 视觉排版参考） | 竞品对比、产品差异化构想、低成本 BOM 账本、3 项发明 + 1 项实用新型专利布局 |
 | **[AI 交互子系统开发与运维手册](./ai_interaction_system/README.md)** | `ik76` / 后续接手开发者 | 本地测试、板端排查命令、常见问题与恢复方案 |

@@ -12,8 +12,8 @@
 | **成员1 `stefan`** | 总架构师 & 整机集成 | 局域网/热点固定 IP、模块联调验收、30 分钟烤机、答辩节奏把控 | [docs/](../docs/) |
 | **成员2 `晴天`** | 硬件本体、外观与供电 | 无云台防滑车载固定外壳、背面后置镜头无遮挡开孔、WS2812 柔光灯环位、稳定 5V 供电 | [hardware/](../hardware/README.md) |
 | **成员3 `北辰浅港`** | ESP32-S3 传感与灯效 | 烧录无云台 V2 固件：WS2812（含红黄路障爆闪）、MPU6050、VL53L0X（迎宾/挥手）、触摸、可选 ACC 熄火 | [firmware/](../firmware/README.md) |
-| **成员4 `ik76`** | AI 交互系统与端云协同 | 松果真机运行包（NPU「团子」唤醒 + O5 8 工具 + 2.4 寸极简屏 + `/debug` 控制台 + 导航/Muse 手机桥 + GX10 训练脚本） | [ai_interaction_system/](../ai_interaction_system/README.md) |
-| **成员5 `济宁下小雨`** | 视觉表情、PPT 与现场路演 | 团子四皮肤交付包（已集成上板）、PPT（竞品/BOM/专利）、一镜到底保底视频、手机端 `/debug` 遥控演练 | [ui_and_pitch/](../ui_and_pitch/README.md) |
+| **成员4 `ik76`** | AI 交互系统、产品差异化、BOM 与专利布局 | **产品差异化构想 + 低成本 BOM 测算 + 3+1 专利护城河白皮书**；松果真机完整系统（NPU「团子」唤醒 + O5 8 工具 + 2.4 寸极简屏 + 桌面图标 + 后置真镜头路障巡检 + `/app` 车主伴侣页 & `/debug` 控制台 + 导航/Muse 手机桥 + GX10 微调方案） | [ai_interaction_system/](../ai_interaction_system/README.md) & [PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md) |
+| **成员5 `济宁下小雨`** | 屏幕表情 UI、PPT 制作与现场演示 | 团子四皮肤交付包（已集成上板）、基于 `ik76` 输出的产品/BOM/专利文档完成 PPT 视觉排版、一镜到底保底视频、手机端遥控配合演练 | [ui_and_pitch/](../ui_and_pitch/README.md) |
 
 ---
 
@@ -52,7 +52,7 @@
     - 松果 2.4 寸物理屏：极简纯黑主屏（中央纯净四皮肤表情 + 底部两行数据 + 右上单一 `控制` 入口），`OBSTACLE` 最高优先级锁定与 `MOKU` 持久敲木鱼均已严格按你的状态表实现。
     - 展台电脑/大屏：`http://<松果IP>:8090/tuanzi`（已自动注入实时同步桥，松果切皮肤/敲木鱼/报路障时大屏 350ms 内同步联动）。
   - 手机/电脑哑光工业风集成控制台：`http://<松果IP>:8090/debug`（比赛现场可单手拿手机作为无线总控兼保底遥控）。
-  - PPT 干货直取文档：[PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md)（竞品对比、¥399 BOM、3+1 专利布局）。
+  - 我已完成的产品差异化、BOM 与 3+1 专利白皮书（供你直接取用做 PPT 视觉排版）：[PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md)。
 - **需要你配合的 3 件事**：
   1. 提前体验松果 2.4 寸实机屏幕与 `/debug` 手机端，有任何字号/文案/表情切换节奏建议直接提，我 10 分钟内微调。
   2. 用 `/debug` + `/tuanzi` 熟悉下方「4 分钟黄金四幕剧」演示流程，并录制一条一镜到底保底实拍视频。
