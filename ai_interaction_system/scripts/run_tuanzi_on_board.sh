@@ -29,7 +29,7 @@ amixer -c 0 sset 'TX LEFT DIG GAIN' 34 >/dev/null 2>&1 || true
 amixer -c 0 sset 'TX RIGHT DIG GAIN' 34 >/dev/null 2>&1 || true
 
 echo "[3/5] 启动最新 StarCone 伴侣服务（8080 唤醒词/工具网关 + 8090 网页设置与四皮肤屏）..."
-nohup python3 "${STAR_DIR}/scripts/start_car_node.py" --harness-companion --esp32 simulator > /tmp/starcone.log 2>&1 < /dev/null &
+nohup python3 "${STAR_DIR}/scripts/start_car_node.py" --harness-companion --esp32 native > /tmp/starcone.log 2>&1 < /dev/null &
 sleep 2
 
 echo "[4/5] 点亮松果 2.4 寸全中文触屏控制台 (团子 / 灭霸 / 奶蛙 / 塔菲)..."

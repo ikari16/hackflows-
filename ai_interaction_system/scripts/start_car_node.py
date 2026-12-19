@@ -32,9 +32,9 @@ def main() -> None:
     parser.add_argument("--config", type=str, default=None, help="自定义 config.json 路径")
     parser.add_argument(
         "--esp32",
-        choices=["serial", "tcp", "simulator"],
+        choices=["native", "serial", "tcp", "simulator"],
         default="simulator",
-        help="ESP32-S3 连接方式（未接 ESP32 时用 simulator，接线后改 serial）",
+        help="硬件传感器模式（native=松果板载LSM6DSOW IMU单机一体，serial=外接ESP32串口，simulator=仿真）",
     )
     parser.add_argument("--serial-port", type=str, default=None, help="覆盖串口路径，如 /dev/ttyUSB0 或 /dev/ttyS1")
     parser.add_argument("--ui-port", type=int, default=None, help="覆盖四页 Web UI 端口（默认 8090）")

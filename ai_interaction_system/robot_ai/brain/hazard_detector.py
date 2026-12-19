@@ -5,16 +5,24 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import threading
 import time
 import urllib.request
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from robot_ai.brain.llm_providers import MultiProviderAIEngine, extract_json_object
 from robot_ai.net_utils import urlopen_smart
 from robot_ai.protocol.schemas import Emotion, LLMIntentOutput, LightMode
 
 logger = logging.getLogger(__name__)
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_EDGE_MODEL_SEARCH_DIRS = (
+    _PROJECT_ROOT / "assets" / "edge_models",
+    _PROJECT_ROOT / "models",
+)
 
 
 HAZARD_CATALOG: Dict[str, Dict[str, Any]] = {
@@ -120,18 +128,239 @@ def crop_distant_horizon_roi(jpeg_bytes: bytes, target_width: int = 384) -> byte
         return jpeg_bytes
 
 
-class DistantHazardDetector:
-    """两阶段远距离非标路障预警器（ROI 裁剪降延迟 -> 专项微调 VLM 判别 -> 强声光报警意图编译）."""
+class LocalEdgeHazardClassifier:
+    """松果 CAM 单机 100% 离线轻量化 7 类路障推理引擎（OpenCV cv2.dnn ONNX，零超算/零网络依赖）."""
 
-    def __init__(self, llm_engine: MultiProviderAIEngine) -> None:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._net: Any = None
+        self._meta: Dict[str, Any] = {}
+        self._model_path: Optional[Path] = None
+        self._load_attempted = False
+
+    def _find_model_files(self) -> Tuple[Optional[Path], Optional[Path]]:
+        for base in _EDGE_MODEL_SEARCH_DIRS:
+            onnx_p = base / "hazard_edge_v1.onnx"
+            meta_p = base / "hazard_edge_v1.json"
+            if onnx_p.exists():
+                return onnx_p, (meta_p if meta_p.exists() else None)
+        return None, None
+
+    def _ensure_loaded(self) -> bool:
+        if self._net is not None:
+            return True
+        if self._load_attempted:
+            return False
+        with self._lock:
+            if self._net is not None:
+                return True
+            self._load_attempted = True
+            onnx_p, meta_p = self._find_model_files()
+            if onnx_p is None:
+                return False
+            try:
+                import cv2  # type: ignore
+
+                self._net = cv2.dnn.readNetFromONNX(str(onnx_p))
+                self._model_path = onnx_p
+                if meta_p is not None:
+                    self._meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                logger.info(
+                    "松果本机离线端侧路障模型已加载: %s (arch=%s)",
+                    onnx_p.name,
+                    self._meta.get("arch", "onnx"),
+                )
+                return True
+            except Exception as exc:
+                logger.warning("加载本机端侧路障模型失败: %s", exc)
+                self._net = None
+                return False
+
+    def is_available(self) -> bool:
+        return self._ensure_loaded()
+
+    def get_info(self) -> Dict[str, Any]:
+        onnx_p, meta_p = self._find_model_files()
+        installed = onnx_p is not None and onnx_p.exists()
+        meta: Dict[str, Any] = dict(self._meta)
+        if not meta and meta_p is not None and meta_p.exists():
+            try:
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+        size_mb = round(onnx_p.stat().st_size / (1024 * 1024), 2) if installed and onnx_p else 0.0
+        metrics = meta.get("metrics", {}) if isinstance(meta.get("metrics"), dict) else {}
+        return {
+            "installed": installed,
+            "loaded": self._net is not None,
+            "model_file": onnx_p.name if onnx_p else "",
+            "arch": str(meta.get("arch", "onnx" if installed else "")),
+            "img_size": int(meta.get("img_size", 288 if installed else 224)),
+            "size_mb": size_mb,
+            "accuracy_7class": metrics.get("accuracy_7class"),
+            "danger_recall": metrics.get("danger_recall"),
+            "false_alarm_rate": metrics.get("false_alarm_rate"),
+        }
+
+    def predict(self, roi_jpeg: bytes) -> Optional[HazardScanResult]:
+        if not roi_jpeg or not self._ensure_loaded():
+            return None
+        t0 = time.perf_counter()
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+
+            arr = np.frombuffer(roi_jpeg, dtype=np.uint8)
+            bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if bgr is None:
+                return None
+
+            img_size = int(self._meta.get("img_size", 224))
+            mean = np.array(self._meta.get("mean", [0.485, 0.456, 0.406]), dtype=np.float32)
+            std = np.array(self._meta.get("std", [0.229, 0.224, 0.225]), dtype=np.float32)
+            classes: List[str] = list(
+                self._meta.get(
+                    "classes",
+                    ["landslide", "fallen_tree", "rockfall", "flooded_road", "road_work", "animal_crossing", "clear"],
+                )
+            )
+            danger_thr = float(self._meta.get("danger_threshold", 0.52))
+
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            resized = cv2.resize(rgb, (img_size, img_size), interpolation=cv2.INTER_AREA)
+            x = resized.astype(np.float32) / 255.0
+            x = (x - mean) / std
+            blob = np.transpose(x, (2, 0, 1))[np.newaxis, :, :, :].astype(np.float32)
+
+            with self._lock:
+                self._net.setInput(blob)
+                logits = self._net.forward().reshape(-1).astype(np.float32)
+
+            logits = logits - float(np.max(logits))
+            probs = np.exp(logits)
+            probs = probs / float(np.sum(probs))
+
+            top_idx = int(np.argmax(probs))
+            top_prob = float(probs[top_idx])
+            pred_key = classes[top_idx] if top_idx < len(classes) else "clear"
+
+            # 若最高类为危险但置信度未达阈值，保守判定为 clear 防误报
+            if pred_key != "clear" and top_prob < danger_thr:
+                clear_idx = classes.index("clear") if "clear" in classes else -1
+                clear_prob = float(probs[clear_idx]) if clear_idx >= 0 else (1.0 - top_prob)
+                pred_key = "clear"
+                top_prob = max(clear_prob, 0.55)
+
+            if pred_key not in HAZARD_CATALOG:
+                pred_key = "clear"
+
+            meta = HAZARD_CATALOG[pred_key]
+            latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            arch = str(self._meta.get("arch", "edge_onnx"))
+            return HazardScanResult(
+                hazard=pred_key,
+                label_zh=meta["label_zh"],
+                severity=meta["severity"],
+                distance_zone="far",
+                confidence=round(top_prob, 3),
+                detail=meta["short_alert"],
+                latency_ms=latency_ms,
+                engine=f"pinecam_local:{arch}",
+                timestamp=time.time(),
+            )
+        except Exception as exc:
+            logger.warning("本机端侧路障推理异常: %s", exc)
+            return None
+
+
+VALID_HAZARD_ENGINE_MODES = ("local_first", "local_only", "hybrid", "vlm_first")
+
+
+class DistantHazardDetector:
+    """两阶段远距离非标路障预警器（支持松果本机离线模型 / 联网微调 MiniCPM-V / 双引擎协同自由切换）."""
+
+    def __init__(self, llm_engine: MultiProviderAIEngine, engine_mode: str = "local_first") -> None:
         self.llm_engine = llm_engine
+        self.local_edge = LocalEdgeHazardClassifier()
+        self.engine_mode: str = engine_mode if engine_mode in VALID_HAZARD_ENGINE_MODES else "local_first"
+
+    def set_engine_mode(self, mode: str) -> str:
+        m = str(mode or "").strip().lower()
+        if m in VALID_HAZARD_ENGINE_MODES:
+            self.engine_mode = m
+        return self.engine_mode
+
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "engine_mode": self.engine_mode,
+            "local_model": self.local_edge.get_info(),
+        }
+
+    def _scan_via_vlm(self, roi_jpeg: bytes, t0: float) -> Optional[HazardScanResult]:
+        candidates = self.llm_engine._build_candidate_chain(require_vision=True)
+        if not roi_jpeg or not candidates:
+            return None
+        img_b64 = base64.b64encode(roi_jpeg).decode("ascii")
+        messages = [
+            {"role": "system", "content": HAZARD_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "快速检测前方远处路面是否有山体滑坡、倒树、落石等突发障碍，输出JSON。"},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+                ],
+            },
+        ]
+        for provider in candidates:
+            try:
+                payload = {
+                    "model": provider.vision_model,
+                    "messages": messages,
+                    "temperature": 0.1,
+                    "max_tokens": 110,
+                }
+                headers = {"Content-Type": "application/json"}
+                if provider.api_key:
+                    headers["Authorization"] = f"Bearer {provider.api_key}"
+                req = urllib.request.Request(
+                    f"{provider.base_url}/chat/completions",
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                # 突发预警兼顾本地 GX10/云端 VLM 视觉推理耗时，避免临界 4s 误超时
+                with urlopen_smart(req, timeout=min(12.0, max(8.5, provider.timeout_sec))) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                content = str(data["choices"][0]["message"]["content"])
+                parsed = extract_json_object(content) or {}
+                h_key = str(parsed.get("hazard", "clear")).strip().lower()
+                if "animal_crossing" in h_key:
+                    h_key = "animal_crossing"
+                if h_key not in HAZARD_CATALOG:
+                    h_key = "clear"
+                meta = HAZARD_CATALOG[h_key]
+                latency = int((time.perf_counter() - t0) * 1000)
+                return HazardScanResult(
+                    hazard=h_key,
+                    label_zh=meta["label_zh"],
+                    severity=str(parsed.get("severity", meta["severity"])),
+                    distance_zone=str(parsed.get("distance_zone", "far")),
+                    confidence=float(parsed.get("confidence", 0.88)),
+                    detail=str(parsed.get("detail", meta["short_alert"])).strip() or meta["short_alert"],
+                    latency_ms=latency,
+                    engine=f"hazard_vlm:{provider.provider_id}:{provider.vision_model}",
+                    timestamp=time.time(),
+                )
+            except Exception as exc:
+                logger.warning("远距路障 VLM [%s] 扫描失败，回退下一顺位: %s", provider.provider_id, exc)
+        return None
 
     def scan_frame(
         self,
         jpeg_bytes: Optional[bytes],
         simulated_hazard: Optional[str] = None,
     ) -> HazardScanResult:
-        """执行一次远距离突发路障扫描（支持真实 VLM 推理与展台专项模拟验证）."""
+        """执行一次远距离突发路障扫描（支持本机离线模型、微调 MiniCPM-V 服务器与双引擎协同模式）."""
         t0 = time.perf_counter()
 
         # 展台快速验证模式（用于演示未接入真实滑坡画面时的声光+语音+手账联动闭环）
@@ -150,62 +379,43 @@ class DistantHazardDetector:
                 timestamp=time.time(),
             )
 
-        # 真实两阶段推理：ROI 裁剪压缩 -> 优先松果内置 MiniCPM-V (LoRA) -> GX10 / 云端 VLM
         roi_jpeg = crop_distant_horizon_roi(jpeg_bytes or b"")
-        candidates = self.llm_engine._build_candidate_chain(require_vision=True)
+        mode = self.engine_mode
 
-        if roi_jpeg and candidates:
-            img_b64 = base64.b64encode(roi_jpeg).decode("ascii")
-            messages = [
-                {"role": "system", "content": HAZARD_SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "快速检测前方远处路面是否有山体滑坡、倒树、落石等突发障碍，输出JSON。"},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
-                    ],
-                },
-            ]
-            for provider in candidates:
-                try:
-                    payload = {
-                        "model": provider.vision_model,
-                        "messages": messages,
-                        "temperature": 0.1,
-                        "max_tokens": 110,
-                    }
-                    headers = {"Content-Type": "application/json"}
-                    if provider.api_key:
-                        headers["Authorization"] = f"Bearer {provider.api_key}"
-                    req = urllib.request.Request(
-                        f"{provider.base_url}/chat/completions",
-                        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                        headers=headers,
-                        method="POST",
-                    )
-                    # 突发预警采用更短超时确保低延迟
-                    with urlopen_smart(req, timeout=min(4.0, provider.timeout_sec)) as resp:
-                        data = json.loads(resp.read().decode("utf-8"))
-                    content = str(data["choices"][0]["message"]["content"])
-                    parsed = extract_json_object(content) or {}
-                    h_key = str(parsed.get("hazard", "clear")).strip().lower()
-                    if h_key not in HAZARD_CATALOG:
-                        h_key = "clear"
-                    meta = HAZARD_CATALOG[h_key]
-                    latency = int((time.perf_counter() - t0) * 1000)
-                    return HazardScanResult(
-                        hazard=h_key,
-                        label_zh=meta["label_zh"],
-                        severity=str(parsed.get("severity", meta["severity"])),
-                        distance_zone=str(parsed.get("distance_zone", "far")),
-                        confidence=float(parsed.get("confidence", 0.88)),
-                        detail=str(parsed.get("detail", meta["short_alert"])).strip() or meta["short_alert"],
-                        latency_ms=latency,
-                        engine=f"hazard_vlm:{provider.provider_id}:{provider.vision_model}",
-                        timestamp=time.time(),
-                    )
-                except Exception as exc:
-                    logger.warning("远距路障 VLM [%s] 扫描失败，回退下一顺位: %s", provider.provider_id, exc)
+        if mode == "vlm_first":
+            vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+            if vlm_res is not None:
+                return vlm_res
+            if roi_jpeg and self.local_edge.is_available():
+                local_res = self.local_edge.predict(roi_jpeg)
+                if local_res is not None:
+                    return local_res
+        elif mode == "hybrid":
+            local_res = self.local_edge.predict(roi_jpeg) if (roi_jpeg and self.local_edge.is_available()) else None
+            if local_res is not None:
+                if local_res.hazard != "clear":
+                    vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+                    if vlm_res is not None:
+                        vlm_res.engine = f"hybrid:{local_res.engine}+{vlm_res.engine}"
+                        return vlm_res
+                return local_res
+            vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+            if vlm_res is not None:
+                return vlm_res
+        elif mode == "local_only":
+            if roi_jpeg and self.local_edge.is_available():
+                local_res = self.local_edge.predict(roi_jpeg)
+                if local_res is not None:
+                    return local_res
+        else:
+            # 默认 local_first：松果本机离线模型绝对优先，仅在本机未安装模型时才回退云端/服务器 VLM
+            if roi_jpeg and self.local_edge.is_available():
+                local_res = self.local_edge.predict(roi_jpeg)
+                if local_res is not None:
+                    return local_res
+            vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+            if vlm_res is not None:
+                return vlm_res
 
         # 离线/无模型配置时的安全明确提示
         latency = max(5, int((time.perf_counter() - t0) * 1000))
@@ -215,7 +425,7 @@ class DistantHazardDetector:
             severity="none",
             distance_zone="far",
             confidence=0.5,
-            detail="已抓取前方远景视界帧；当前离线，连上松果内置 MiniCPM-V 或云端多模态模型即可实时侦测远方滑坡与倒树。",
+            detail="已抓取前方远景视界帧；当前未检测到本机端侧模型且未连接云端 VLM，请在设置页检查路障识别引擎。",
             latency_ms=latency,
             engine="hazard_vlm:offline_fallback",
             timestamp=time.time(),

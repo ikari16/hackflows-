@@ -1,106 +1,132 @@
 /*
- * ESP32-S3 燃油车 AI 副驾底层感知与氛围灯参考固件 (无云台 V2.2 · 供成员3 北辰浅港直接烧录)
+ * ESP32-S3 燃油车 AI 副驾底层感知与氛围灯固件 (V2.3 · 实机接线定版)
  * ---------------------------------------------------------------------------------
- * 硬件职责（已取消 MG90S 舵机，全面打通最新硬件清单）：
- *   1. WS2812 氛围与警示灯环 (off/solid/breathe/blink/rainbow/speaking/alert_brake/alert_hazard)
- *   2. 触摸传感器 (摸头解压 / 待确认 Muse 时轻拍免视授权 -> event: touch)
- *   3. MPU6050 / MPU6500 (俗称 MPU6560) 通用原生 I2C 驱动：
- *        - 自动识别 WHO_AM_I (0x68=MPU6050 / 0x70=MPU6500 / 0x71=MPU9250)，彻底避免老库 ID 报错！
- *        - 10Hz 上报 roll/pitch/accel_x/y/z 驱动松果 2.4 寸屏重力眼睛与驾驶认知负荷门控；
- *        - 内置「发动机怠速微震动归零」算法：连续 5 秒静止自动上报 engine_off（零破线识别燃油车熄火！）。
- *   4. VL53L0X 激光测距 (150~380mm 上车迎宾 proximity + <150mm 挥手盲操授权 wave)
- *   5. [P2 选配彩蛋] KY-037 声音阈值传感器 (仅用 1 根 DO 脚，电位器拧至高阈值防日常说话误触)：
- *        - 与 MPU6500 在 600ms 内同时触发冲击 -> 上报 event: sound_impact（声振双模碰撞/剐蹭预警）；
- *        - 单独大力拍手 / 敲击中控台 -> 上报 event: knock_clap（免触屏敲电子木鱼功德 +1）。
- *
- * 依赖库 (Arduino Library Manager)：
- *   - ArduinoJson (>= 7.0)
- *   - Adafruit_NeoPixel
- *   - Wire (Arduino 内置，MPU6050/MPU6500 零第三方库直接驱动！)
- *   - 若启用 VL53L0X，取消 #define ENABLE_VL53L0X 注释并安装 Adafruit_VL53L0X
+ * 实机接线表（已核对）：
+ *   1. MPU6050 / MPU6500 (6560): 3V3 / GND / AD0-GND(0x68) / SDA=GPIO8 / SCL=GPIO9
+ *        - 原生 I2C 免库驱动（兼容 WHO_AM_I 0x68/0x70/0x71/0x73）+ 开机总线扫描 + 断线重探
+ *        - 10Hz 上报 telemetry（重力眼神 + 驾驶负荷门控 + 急刹锁存行车记录仪）
+ *        - 发动机怠速微震动归零 5 秒自动上报 event: engine_off（零破线识别燃油车熄火）
+ *   2. TCRT5000 红外接近/挥手传感器: 3V3 / GND / OUT=GPIO7
+ *        - 开机自动校准静止电平；快速挥手(<600ms) -> event: wave（Muse 免视授权 / 迎宾）
+ *        - 持续贴近/轻按(>=600ms) -> event: touch（摸头解压 / TOUCHED 表情）
+ *   3. KY-037 声音阈值传感器: 3V3 / GND / DO=GPIO10（可选 AO=GPIO4）
+ *        - 与 IMU 在 600ms 内同震 -> event: sound_impact（声振双模碰撞预警 + 自动锁存录像）
+ *        - 单独敲台面/拍手 -> event: knock_clap（免触屏敲电子木鱼功德 +1）
+ *   4. 松果 CAM 硬件串口直连 (UART2): 松果 U2T -> ESP32 GPIO18(RX), 松果 U2R -> ESP32 GPIO17(TX), GND 共地
+ *        - 双串口同步镜像：USB Serial (接 Mac 调试) 与 Serial1 (接松果 /dev/ttyS2) 同时收发 JSON Lines V2！
+ *   5. RGB 灯光：同时驱动板载 RGB (GPIO48 / GPIO38) 与预留外接灯环 (GPIO6)，30Hz 限频防干扰串口/I2C。
  */
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Adafruit_NeoPixel.h>
 #include <Wire.h>
+#include <math.h>
 
-// ===== 按实际接线取消注释即可启用（前期单测 WS2812 与触摸可全部保持注释，零报错编译） =====
-// #define ENABLE_MPU_IMU      // P0 必接：兼容 MPU6050 / MPU6500 (MPU6560) / MPU9250
-// #define ENABLE_VL53L0X      // P0 必接：激光测距（上车迎宾 + 挥手免视授权）
-// #define ENABLE_KY037        // P2 选配：声强阈值模块（声振双模冲击 + 敲台面敲木鱼；展厅太吵可保持注释）
+// ===== 硬件启用开关（按当前实机接线默认全开） =====
+#define ENABLE_MPU_IMU
+#define ENABLE_TCRT5000
+#define ENABLE_KY037
+// #define ENABLE_VL53L0X  // 如后续外接 VL53L0X 激光测距，取消注释即可
 
 #ifdef ENABLE_VL53L0X
 #include <Adafruit_VL53L0X.h>
 Adafruit_VL53L0X lox;
 #endif
 
-// ===== 引脚定义（请成员2 晴天 & 成员3 北辰浅港按实际接线调整） =====
-static const int PIN_WS2812    = 6;
-static const int NUM_LEDS      = 12;
-static const int PIN_TOUCH     = 7;
-static const int PIN_I2C_SDA   = 8;
-static const int PIN_I2C_SCL   = 9;
-static const int PIN_KY037_DO  = 10;   // KY-037 数字阈值输出脚（高电平触发）
+// ===== 实机引脚定义 =====
+static const int PIN_WS2812_EXT    = 6;    // 预留外接灯环（当前空）
+static const int NUM_LEDS_EXT      = 12;
+static const int PIN_RGB_ONBOARD_A = 48;   // ESP32-S3 DevKitC-1 v1.0 板载 RGB
+static const int PIN_RGB_ONBOARD_B = 38;   // ESP32-S3 DevKitC-1 v1.1 / 兼容板板载 RGB
+static const int PIN_TCRT5000      = 7;    // TCRT5000 OUT
+static const int PIN_I2C_SDA       = 8;    // MPU6050/6500 SDA
+static const int PIN_I2C_SCL       = 9;    // MPU6050/6500 SCL
+static const int PIN_KY037_DO      = 10;   // KY-037 DO
+static const int PIN_KY037_AO      = 4;    // KY-037 AO（诊断用）
+static const int PIN_PINECAM_RX    = 18;   // 接松果 U2T (TX)
+static const int PIN_PINECAM_TX    = 17;   // 接松果 U2R (RX)
 
-// MPU6050 / MPU6500 通用 I2C 地址（AD0 接地=0x68，接 VCC=0x69）
+// MPU6050 / MPU6500 状态
 static uint8_t mpuAddr = 0x68;
+static uint8_t mpuWhoAmI = 0x00;
 static bool mpuReady = false;
+static uint32_t lastMpuRetryMs = 0;
 
-// 下行协议同步状态（若 ESP32 外接副屏或蜂鸣器可直接消费）
+// 下行协议同步状态
 String curState   = "IDLE";
 String curEmotion = "neutral";
-String curFaceCmd = "IDLE";   // IDLE/THINK/HAPPY/TOUCHED/MOKU/OBSTACLE/DROWSY
+String curFaceCmd = "IDLE";
 String curSkin    = "tuanzi";
 String lightMode  = "breathe";
 uint8_t targetR = 0, targetG = 180, targetB = 255;
 uint8_t lightBrightness = 70;
 uint32_t lightPeriodMs  = 1800;
 
-Adafruit_NeoPixel strip(NUM_LEDS, PIN_WS2812, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel stripExt(NUM_LEDS_EXT, PIN_WS2812_EXT, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel rgbOnboardA(1, PIN_RGB_ONBOARD_A, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel rgbOnboardB(1, PIN_RGB_ONBOARD_B, NEO_GRB + NEO_KHZ800);
 
-bool lastTouchState = false;
-uint32_t lastTouchMs = 0;
-uint32_t lastTelemetryMs = 0;
-uint32_t lastWaveMs = 0;
-uint32_t lastProxMs = 0;
+// 传感器状态与防抖
+int tcrtIdleLevel = LOW;
+bool tcrtActive = false;
+bool tcrtHoldEmitted = false;
+uint32_t tcrtStartMs = 0;
+uint32_t lastTcrtEventMs = 0;
+
+int kyIdleLevel = LOW;
 uint32_t lastSoundMs = 0;
 uint32_t lastImuShockMs = 0;
 
-// 发动机怠速微震动归零识别熄火（零破线方案）
+uint32_t lastLightMs = 0;
+uint32_t lastTelemetryMs = 0;
+uint32_t lastWaveMs = 0;
+uint32_t lastProxMs = 0;
+
+// 发动机怠速微震动归零识别熄火
 float emaAx = 0.0f, emaAy = 0.0f, emaAz = 1.0f;
 bool engineRunningSeen = false;
 uint32_t engineActiveSinceMs = 0;
 uint32_t engineQuietSinceMs = 0;
 
-String rxBuffer = "";
+String rxBufUsb = "";
+String rxBufUart = "";
 
 int clampInt(int v, int lo, int hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
 
-void sendAck(int seq, bool ok) {
-  Serial.printf("{\"v\":2,\"ack\":%d,\"type\":\"ack\",\"ok\":%s}\n", seq, ok ? "true" : "false");
+// 双串口镜像发送：USB (Mac 调试) + Serial1 (松果 /dev/ttyS2)
+void emitLine(const String& line) {
+  Serial.println(line);
+  Serial1.println(line);
 }
 
-// ===== 通用原生 I2C 驱动：同时兼容 MPU6050 (0x68) 与 MPU6500/6560 (0x70) =====
+void sendAck(int seq, bool ok) {
+  char buf[96];
+  snprintf(buf, sizeof(buf), "{\"v\":2,\"ack\":%d,\"type\":\"ack\",\"ok\":%s}", seq, ok ? "true" : "false");
+  emitLine(String(buf));
+}
+
+// ===== 通用原生 I2C 驱动：同时兼容 MPU6050 (0x68) 与 MPU6500/6560 (0x70) / MPU9250 (0x71) =====
 bool initMpuUniversal() {
   uint8_t addrs[2] = {0x68, 0x69};
   for (int i = 0; i < 2; i++) {
     uint8_t a = addrs[i];
     Wire.beginTransmission(a);
-    Wire.write(0x75);  // WHO_AM_I 寄存器
+    Wire.write(0x75);  // WHO_AM_I
     if (Wire.endTransmission(false) == 0 && Wire.requestFrom((int)a, 1) == 1) {
       uint8_t who = Wire.read();
-      if (who == 0x68 || who == 0x70 || who == 0x71 || who == 0x73) {
+      if (who == 0x68 || who == 0x70 || who == 0x71 || who == 0x73 || who == 0x98) {
         mpuAddr = a;
+        mpuWhoAmI = who;
         // 唤醒芯片：PWR_MGMT_1 (0x6B) = 0x00
         Wire.beginTransmission(mpuAddr);
         Wire.write(0x6B);
         Wire.write(0x00);
         Wire.endTransmission(true);
         delay(20);
-        // 加速度量程设 ±4G：ACCEL_CONFIG (0x1C) = 0x08 (8192 LSB/g)
+        // 加速度量程 ±4G：ACCEL_CONFIG (0x1C) = 0x08 (8192 LSB/g)
         Wire.beginTransmission(mpuAddr);
         Wire.write(0x1C);
         Wire.write(0x08);
@@ -112,10 +138,24 @@ bool initMpuUniversal() {
   return false;
 }
 
+String scanI2cSummary() {
+  String found = "";
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      if (found.length() > 0) found += ",";
+      char hexBuf[8];
+      snprintf(hexBuf, sizeof(hexBuf), "0x%02X", addr);
+      found += hexBuf;
+    }
+  }
+  return found.length() > 0 ? found : "none";
+}
+
 bool readMpuAccelG(float& axG, float& ayG, float& azG) {
   if (!mpuReady) return false;
   Wire.beginTransmission(mpuAddr);
-  Wire.write(0x3B);  // ACCEL_XOUT_H (MPU6050 与 MPU6500 完全一致)
+  Wire.write(0x3B);  // ACCEL_XOUT_H
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom((int)mpuAddr, 6) != 6) return false;
   int16_t rawX = (Wire.read() << 8) | Wire.read();
@@ -134,10 +174,23 @@ void handleJsonLine(const String& line) {
   int seq = doc["seq"] | 0;
   String type = doc["type"] | "cmd";
 
+  if (type == "ping") {
+    char buf[160];
+    snprintf(
+      buf, sizeof(buf),
+      "{\"v\":2,\"ack\":%d,\"type\":\"ack\",\"ok\":true,\"mpu_ready\":%s,\"mpu_who\":\"0x%02X\"}",
+      seq, mpuReady ? "true" : "false", mpuWhoAmI
+    );
+    emitLine(String(buf));
+    return;
+  }
+
   if (type == "stop") {
     curState = "IDLE";
     curEmotion = "neutral";
     curFaceCmd = "IDLE";
+    lightMode = "breathe";
+    targetR = 0; targetG = 180; targetB = 255;
     sendAck(seq, true);
     return;
   }
@@ -150,8 +203,9 @@ void handleJsonLine(const String& line) {
   if (!doc["light"].isNull()) {
     JsonObject l = doc["light"];
     lightMode = l["mode"] | "solid";
-    lightBrightness = clampInt(l["brightness"] | 70, 0, 85);  // 硬件供电保护上限 85
+    lightBrightness = clampInt(l["brightness"] | 70, 0, 85);
     lightPeriodMs = l["period_ms"] | 1800;
+    if (lightPeriodMs < 150) lightPeriodMs = 150;
     JsonArray rgb = l["rgb"].as<JsonArray>();
     if (rgb.size() >= 3) {
       targetR = rgb[0];
@@ -162,86 +216,137 @@ void handleJsonLine(const String& line) {
   sendAck(seq, true);
 }
 
+void showOnboardColor(uint8_t r, uint8_t g, uint8_t b) {
+  rgbOnboardA.setPixelColor(0, rgbOnboardA.Color(r, g, b));
+  rgbOnboardA.show();
+  rgbOnboardB.setPixelColor(0, rgbOnboardB.Color(r, g, b));
+  rgbOnboardB.show();
+}
+
 void updateLights() {
   uint32_t now = millis();
+  if (now - lastLightMs < 33) return;  // 30Hz 限频，避免 WS2812 关中断干扰串口与 I2C
+  lastLightMs = now;
+
   float scale = (lightBrightness / 100.0f);
 
   if (lightMode == "off") {
-    strip.clear();
-    strip.show();
+    stripExt.clear();
+    stripExt.show();
+    showOnboardColor(0, 0, 0);
     return;
   }
+
   if (lightMode == "breathe") {
     float phase = (now % lightPeriodMs) / (float)lightPeriodMs;
-    float wave = 0.25f + 0.75f * (0.5f * (1.0f - cosf(2.0f * PI * phase)));
+    float wave = 0.20f + 0.80f * (0.5f * (1.0f - cosf(2.0f * PI * phase)));
     scale *= wave;
   } else if (lightMode == "blink") {
     if ((now / 260) % 2 == 1) scale = 0.08f;
   } else if (lightMode == "alert_brake") {
     if ((now / 120) % 2 == 1) scale = 0.05f;
   } else if (lightMode == "alert_hazard") {
-    // 远距突发路障 / 声振碰撞：红黄双色交替最高优先级爆闪
     bool phaseA = ((now / 140) % 2 == 0);
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < NUM_LEDS_EXT; i++) {
       bool isRed = ((i % 2 == 0) == phaseA);
-      strip.setPixelColor(i, isRed
-        ? strip.Color((uint8_t)(255 * scale), (uint8_t)(20 * scale), 0)
-        : strip.Color((uint8_t)(255 * scale), (uint8_t)(170 * scale), 0)
+      stripExt.setPixelColor(i, isRed
+        ? stripExt.Color((uint8_t)(255 * scale), (uint8_t)(20 * scale), 0)
+        : stripExt.Color((uint8_t)(255 * scale), (uint8_t)(170 * scale), 0)
       );
     }
-    strip.show();
+    stripExt.show();
+    if (phaseA) {
+      showOnboardColor((uint8_t)(255 * scale), (uint8_t)(20 * scale), 0);
+    } else {
+      showOnboardColor((uint8_t)(255 * scale), (uint8_t)(170 * scale), 0);
+    }
     return;
   }
 
-  for (int i = 0; i < NUM_LEDS; i++) {
+  uint8_t obR = (uint8_t)(targetR * scale);
+  uint8_t obG = (uint8_t)(targetG * scale);
+  uint8_t obB = (uint8_t)(targetB * scale);
+
+  for (int i = 0; i < NUM_LEDS_EXT; i++) {
     if (lightMode == "rainbow") {
-      uint16_t hue = (uint16_t)((now * 18 + i * (65535 / NUM_LEDS)) & 0xFFFF);
-      strip.setPixelColor(i, strip.ColorHSV(hue, 255, (uint8_t)(255 * scale)));
+      uint16_t hue = (uint16_t)((now * 18 + i * (65535 / NUM_LEDS_EXT)) & 0xFFFF);
+      uint32_t c = stripExt.ColorHSV(hue, 255, (uint8_t)(255 * scale));
+      stripExt.setPixelColor(i, c);
+      if (i == 0) {
+        obR = (c >> 16) & 0xFF;
+        obG = (c >> 8) & 0xFF;
+        obB = c & 0xFF;
+      }
     } else if (lightMode == "alert_brake") {
-      strip.setPixelColor(i, strip.Color((uint8_t)(255 * scale), (uint8_t)(28 * scale), 0));
+      obR = (uint8_t)(255 * scale);
+      obG = (uint8_t)(28 * scale);
+      obB = 0;
+      stripExt.setPixelColor(i, stripExt.Color(obR, obG, obB));
     } else {
-      strip.setPixelColor(i, strip.Color(
-        (uint8_t)(targetR * scale),
-        (uint8_t)(targetG * scale),
-        (uint8_t)(targetB * scale)
-      ));
+      stripExt.setPixelColor(i, stripExt.Color(obR, obG, obB));
     }
   }
-  strip.show();
+  stripExt.show();
+  showOnboardColor(obR, obG, obB);
 }
 
-void pollTouchSensor() {
-  bool pressed = digitalRead(PIN_TOUCH) == HIGH;
+// ===== TCRT5000 红外接近/挥手 (GPIO 7) =====
+void pollTcrt5000() {
+#ifdef ENABLE_TCRT5000
   uint32_t now = millis();
-  if (pressed && !lastTouchState && (now - lastTouchMs > 600)) {
-    lastTouchMs = now;
-    Serial.println("{\"v\":2,\"type\":\"event\",\"event\":\"touch\",\"data\":{\"pressed\":true}}");
-  }
-  lastTouchState = pressed;
-}
+  bool triggered = (digitalRead(PIN_TCRT5000) != tcrtIdleLevel);
 
-void pollKy037Sound() {
-#ifdef ENABLE_KY037
-  uint32_t now = millis();
-  if (digitalRead(PIN_KY037_DO) == HIGH && (now - lastSoundMs > 550)) {
-    lastSoundMs = now;
-    if (now - lastImuShockMs < 600) {
-      // 声振双模融合命中：异常巨响 + IMU 剧烈冲击 -> 碰撞/剐蹭高危留证
-      Serial.println("{\"v\":2,\"type\":\"event\",\"event\":\"sound_impact\",\"data\":{\"source\":\"ky037_mpu_fusion\"}}");
-    } else {
-      // 单独拍手 / 敲击中控台 -> 免触屏敲木鱼功德 +1
-      Serial.println("{\"v\":2,\"type\":\"event\",\"event\":\"knock_clap\",\"data\":{\"source\":\"ky037\"}}");
+  if (triggered && !tcrtActive) {
+    tcrtActive = true;
+    tcrtHoldEmitted = false;
+    tcrtStartMs = now;
+  } else if (triggered && tcrtActive) {
+    // 持续贴近 >= 650ms 视为「摸头/轻按」-> touch
+    if (!tcrtHoldEmitted && (now - tcrtStartMs >= 650) && (now - lastTcrtEventMs > 700)) {
+      tcrtHoldEmitted = true;
+      lastTcrtEventMs = now;
+      emitLine("{\"v\":2,\"type\":\"event\",\"event\":\"touch\",\"data\":{\"pressed\":true,\"source\":\"tcrt5000_hold\"}}");
+    }
+  } else if (!triggered && tcrtActive) {
+    uint32_t dur = now - tcrtStartMs;
+    tcrtActive = false;
+    // 短促挥手 (35ms ~ 649ms) -> wave（Muse 挥手免视授权 / 迎宾）
+    if (!tcrtHoldEmitted && dur >= 35 && dur < 650 && (now - lastTcrtEventMs > 600)) {
+      lastTcrtEventMs = now;
+      char buf[128];
+      snprintf(buf, sizeof(buf), "{\"v\":2,\"type\":\"event\",\"event\":\"wave\",\"data\":{\"distance_mm\":80,\"duration_ms\":%lu,\"source\":\"tcrt5000\"}}", (unsigned long)dur);
+      emitLine(String(buf));
     }
   }
 #endif
 }
 
+// ===== KY-037 声音阈值 (DO=GPIO 10) =====
+void pollKy037Sound() {
+#ifdef ENABLE_KY037
+  uint32_t now = millis();
+  bool triggered = (digitalRead(PIN_KY037_DO) != kyIdleLevel);
+  if (triggered && (now - lastSoundMs > 550)) {
+    lastSoundMs = now;
+    int aoVal = analogRead(PIN_KY037_AO);
+    char buf[140];
+    if (now - lastImuShockMs < 600) {
+      snprintf(buf, sizeof(buf), "{\"v\":2,\"type\":\"event\",\"event\":\"sound_impact\",\"data\":{\"source\":\"ky037_mpu_fusion\",\"ao\":%d}}", aoVal);
+    } else {
+      snprintf(buf, sizeof(buf), "{\"v\":2,\"type\":\"event\",\"event\":\"knock_clap\",\"data\":{\"source\":\"ky037\",\"ao\":%d}}", aoVal);
+    }
+    emitLine(String(buf));
+  }
+#endif
+}
+
+// ===== 10Hz 遥测 + MPU6050/6500 熄火检测 =====
 void pollDrivingSensors() {
   uint32_t now = millis();
-  if (now - lastTelemetryMs < 100) return;  // 10Hz 遥测
+  if (now - lastTelemetryMs < 100) return;
   lastTelemetryMs = now;
 
-  int distanceMm = 800;
+  int distanceMm = tcrtActive ? 80 : 800;
   float rollDeg = 0.0f, pitchDeg = 0.0f;
   float axG = 0.0f, ayG = 0.0f, azG = 1.0f;
 
@@ -252,20 +357,27 @@ void pollDrivingSensors() {
     distanceMm = (int)measure.RangeMilliMeter;
     if (distanceMm > 20 && distanceMm < 150 && (now - lastWaveMs > 2000)) {
       lastWaveMs = now;
-      Serial.printf("{\"v\":2,\"type\":\"event\",\"event\":\"wave\",\"data\":{\"distance_mm\":%d}}\n", distanceMm);
+      char buf[112];
+      snprintf(buf, sizeof(buf), "{\"v\":2,\"type\":\"event\",\"event\":\"wave\",\"data\":{\"distance_mm\":%d}}", distanceMm);
+      emitLine(String(buf));
     } else if (distanceMm >= 150 && distanceMm < 380 && (now - lastProxMs > 12000)) {
       lastProxMs = now;
-      Serial.printf("{\"v\":2,\"type\":\"event\",\"event\":\"proximity\",\"data\":{\"distance_mm\":%d}}\n", distanceMm);
+      char buf[112];
+      snprintf(buf, sizeof(buf), "{\"v\":2,\"type\":\"event\",\"event\":\"proximity\",\"data\":{\"distance_mm\":%d}}", distanceMm);
+      emitLine(String(buf));
     }
   }
 #endif
 
 #ifdef ENABLE_MPU_IMU
+  if (!mpuReady && (now - lastMpuRetryMs > 3000)) {
+    lastMpuRetryMs = now;
+    mpuReady = initMpuUniversal();
+  }
   if (readMpuAccelG(axG, ayG, azG)) {
     rollDeg  = atan2f(ayG, azG) * 57.2958f;
     pitchDeg = atan2f(-axG, sqrtf(ayG * ayG + azG * azG)) * 57.2958f;
 
-    // 震动抖动量（用于声振融合 + 零破线识别燃油车怠速熄火）
     float jitter = fabsf(axG - emaAx) + fabsf(ayG - emaAy) + fabsf(azG - emaAz);
     emaAx = emaAx * 0.85f + axG * 0.15f;
     emaAy = emaAy * 0.85f + ayG * 0.15f;
@@ -285,53 +397,77 @@ void pollDrivingSensors() {
         engineRunningSeen = false;
         engineActiveSinceMs = 0;
         engineQuietSinceMs = 0;
-        Serial.println("{\"v\":2,\"type\":\"event\",\"event\":\"engine_off\",\"data\":{\"reason\":\"imu_engine_vibration_stop\"}}");
+        emitLine("{\"v\":2,\"type\":\"event\",\"event\":\"engine_off\",\"data\":{\"reason\":\"imu_engine_vibration_stop\"}}");
       }
     }
   }
 #endif
 
-#if defined(ENABLE_MPU_IMU) || defined(ENABLE_VL53L0X)
-  Serial.printf(
-    "{\"v\":2,\"type\":\"telemetry\",\"data\":{\"distance_mm\":%d,\"roll\":%.1f,\"pitch\":%.1f,\"accel_x\":%.2f,\"accel_y\":%.2f,\"accel_z\":%.2f,\"vbat\":5.0}}\n",
-    distanceMm, rollDeg, pitchDeg, axG, ayG, azG
+  char tel[220];
+  snprintf(
+    tel, sizeof(tel),
+    "{\"v\":2,\"type\":\"telemetry\",\"data\":{\"distance_mm\":%d,\"roll\":%.1f,\"pitch\":%.1f,\"accel_x\":%.2f,\"accel_y\":%.2f,\"accel_z\":%.2f,\"mpu_ready\":%s,\"vbat\":5.0}}",
+    distanceMm, rollDeg, pitchDeg, axG, ayG, azG, mpuReady ? "true" : "false"
   );
-#endif
+  emitLine(String(tel));
+}
+
+void pumpSerial(Stream& s, String& buf) {
+  while (s.available()) {
+    char c = (char)s.read();
+    if (c == '\n') {
+      buf.trim();
+      if (buf.startsWith("{")) handleJsonLine(buf);
+      buf = "";
+    } else if (buf.length() < 512) {
+      buf += c;
+    }
+  }
 }
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_TOUCH, INPUT);
-#ifdef ENABLE_KY037
-  pinMode(PIN_KY037_DO, INPUT);
-#endif
-  strip.begin();
-  strip.show();
+  Serial1.begin(115200, SERIAL_8N1, PIN_PINECAM_RX, PIN_PINECAM_TX);
+  delay(200);
 
-#if defined(ENABLE_MPU_IMU) || defined(ENABLE_VL53L0X)
+  pinMode(PIN_TCRT5000, INPUT);
+  pinMode(PIN_KY037_DO, INPUT);
+  tcrtIdleLevel = digitalRead(PIN_TCRT5000);
+  kyIdleLevel = digitalRead(PIN_KY037_DO);
+
+  stripExt.begin();
+  stripExt.show();
+  rgbOnboardA.begin();
+  rgbOnboardA.show();
+  rgbOnboardB.begin();
+  rgbOnboardB.show();
+
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-#endif
+  Wire.setClock(100000);
+  delay(50);
+
 #ifdef ENABLE_MPU_IMU
   mpuReady = initMpuUniversal();
 #endif
 #ifdef ENABLE_VL53L0X
   lox.begin();
 #endif
+
+  String i2cScan = scanI2cSummary();
+  char bootMsg[256];
+  snprintf(
+    bootMsg, sizeof(bootMsg),
+    "{\"v\":2,\"type\":\"boot\",\"fw\":\"starcone_v2.3\",\"mpu_ready\":%s,\"mpu_addr\":\"0x%02X\",\"mpu_who\":\"0x%02X\",\"i2c_scan\":\"%s\",\"tcrt_idle\":%d,\"ky_idle\":%d}",
+    mpuReady ? "true" : "false", mpuAddr, mpuWhoAmI, i2cScan.c_str(), tcrtIdleLevel, kyIdleLevel
+  );
+  emitLine(String(bootMsg));
 }
 
 void loop() {
-  while (Serial.available()) {
-    char c = (char)Serial.read();
-    if (c == '\n') {
-      rxBuffer.trim();
-      if (rxBuffer.startsWith("{")) handleJsonLine(rxBuffer);
-      rxBuffer = "";
-    } else {
-      rxBuffer += c;
-    }
-  }
+  pumpSerial(Serial, rxBufUsb);
+  pumpSerial(Serial1, rxBufUart);
   updateLights();
-  pollTouchSensor();
+  pollTcrt5000();
   pollKy037Sound();
   pollDrivingSensors();
 }

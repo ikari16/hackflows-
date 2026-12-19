@@ -441,7 +441,27 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <h2>3. 车主账号与优先大模型（默认松果内置 MiniCPM 优先，热切换不重启）</h2>
+    <h2>3. 远距路障识别引擎（松果本机内嵌离线模型 ↔ 联网微调 MiniCPM-V 自由切换）</h2>
+    <div id="hazardLocalBadge" style="font-size:12.5px;color:#7CFFBF;margin-bottom:10px;">正在检测松果本机内嵌路障模型状态...</div>
+    <div class="grid">
+      <div>
+        <label>路障视觉识别运行模式</label>
+        <select id="hazardEngineMode">
+          <option value="local_first">松果本机离线优先（推荐 · 断网/无超算独立预警）</option>
+          <option value="local_only">纯本机离线模式（零流量 · 仅用松果内嵌模型）</option>
+          <option value="hybrid">双引擎协同（松果本机初筛 + 联网微调 MiniCPM-V 复核）</option>
+          <option value="vlm_first">联网微调 MiniCPM-V 优先（断网自动回退松果本机）</option>
+        </select>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" onclick="saveHazardVision()">保存路障引擎模式</button>
+      <button onclick="testHazardScanNow()">📷 立即真镜头实测一次</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4. 车主账号与优先大模型（默认松果内置 MiniCPM 优先，热切换不重启）</h2>
     <div class="grid">
       <div><label>车主账号</label><input id="username" /></div>
       <div><label>绑定车型</label><input id="carModel" /></div>
@@ -451,7 +471,7 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <h2>4. 可选模型商 API 接入（松果内置 / 华硕 GX10 私有大脑 / 通义 / DeepSeek / 豆包 / 智谱）</h2>
+    <h2>5. 可选模型商 API 接入（松果内置 / 华硕 GX10 私有大脑 / 通义 / DeepSeek / 豆包 / 智谱）</h2>
     <div id="providersList">加载中...</div>
   </div>
 
@@ -492,6 +512,24 @@ async function loadAll() {
   document.getElementById("originCity").value = settingsData.navigation?.origin_city || "杭州";
   if (settingsData.reminders) renderReminders(settingsData.reminders);
   if (settingsData.wake_words) renderWakeWords(settingsData.wake_words);
+  if (settingsData.hazard_vision) {
+    const hv = settingsData.hazard_vision;
+    const selHz = document.getElementById("hazardEngineMode");
+    if (selHz && hv.engine_mode) selHz.value = hv.engine_mode;
+    const badge = document.getElementById("hazardLocalBadge");
+    const lm = hv.local_model || {};
+    if (badge) {
+      if (lm.installed) {
+        const acc = lm.accuracy_7class ? ` · 7类精度 ${(lm.accuracy_7class*100).toFixed(1)}%` : "";
+        const rec = lm.danger_recall ? ` · 危险召回 ${(lm.danger_recall*100).toFixed(1)}%` : "";
+        badge.style.color = "#7CFFBF";
+        badge.textContent = `✅ 已内嵌松果本机离线模型：${lm.arch || "ONNX"} (${lm.size_mb || 0} MB · ${lm.img_size || 288}px${acc}${rec})`;
+      } else {
+        badge.style.color = "#FFD166";
+        badge.textContent = "⚠️ 尚未检测到松果本机内嵌路障模型（assets/edge_models/hazard_edge_v1.onnx），当前将尝试联网 VLM";
+      }
+    }
+  }
 
   const sel = document.getElementById("activeProvider");
   sel.innerHTML = "";
@@ -586,6 +624,27 @@ async function saveIntegrations() {
     })
   });
   showToast("导航与 Muse 真发消息通道已保存！");
+}
+async function saveHazardVision() {
+  const mode = document.getElementById("hazardEngineMode").value;
+  await fetch("/api/v1/settings", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({hazard_vision: {engine_mode: mode}})
+  });
+  showToast(`已切换路障视觉引擎模式为 [${mode}]！`);
+  loadAll();
+}
+async function testHazardScanNow() {
+  showToast("正在通过松果后置镜头实测扫描...");
+  try {
+    const res = await (await fetch("/api/v1/hazard/scan", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"
+    })).json();
+    const hr = res.hazard_result || {};
+    showToast(`实测完成：${hr.label_zh || hr.hazard} (${hr.latency_ms || 0}ms · ${hr.engine || "unknown"})`);
+  } catch (e) {
+    showToast("扫描失败：" + e, true);
+  }
 }
 async function saveAccount() {
   await fetch("/api/v1/settings", {

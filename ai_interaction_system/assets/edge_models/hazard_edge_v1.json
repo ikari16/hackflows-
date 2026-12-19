@@ -1,0 +1,184 @@
+{
+  "version": "v2_pinecam_safe",
+  "model_file": "hazard_edge_v1.onnx",
+  "arch": "mobilenet_v2",
+  "img_size": 256,
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "classes": [
+    "landslide",
+    "fallen_tree",
+    "rockfall",
+    "flooded_road",
+    "road_work",
+    "animal_crossing",
+    "clear"
+  ],
+  "danger_threshold": 0.5,
+  "onnx_bench": {
+    "size_mb": 8.49,
+    "cv2_max_diff": 2e-06,
+    "gx10_cpu_ms": 3.5,
+    "delta_rss_mb": 30.1
+  },
+  "metrics": {
+    "total": 184,
+    "accuracy_7class": 0.8859,
+    "danger_recall": 0.9296,
+    "false_alarm_rate": 0.0476,
+    "per_class_acc": {
+      "landslide": 0.8333,
+      "fallen_tree": 0.8333,
+      "rockfall": 0.7917,
+      "flooded_road": 0.8462,
+      "road_work": 1.0,
+      "animal_crossing": 0.9091,
+      "clear": 0.9524
+    },
+    "confusion": {
+      "landslide": {
+        "landslide": 20,
+        "clear": 1,
+        "flooded_road": 2,
+        "fallen_tree": 1
+      },
+      "fallen_tree": {
+        "fallen_tree": 20,
+        "landslide": 1,
+        "clear": 3
+      },
+      "rockfall": {
+        "rockfall": 19,
+        "landslide": 2,
+        "fallen_tree": 1,
+        "clear": 2
+      },
+      "flooded_road": {
+        "flooded_road": 22,
+        "clear": 3,
+        "landslide": 1
+      },
+      "road_work": {
+        "road_work": 22
+      },
+      "animal_crossing": {
+        "animal_crossing": 20,
+        "road_work": 1,
+        "clear": 1
+      },
+      "clear": {
+        "clear": 40,
+        "fallen_tree": 1,
+        "road_work": 1
+      }
+    },
+    "best_epoch": 14,
+    "arch": "mobilenet_v2",
+    "train_sec": 161.7,
+    "val_v2_tta": {
+      "total": 184,
+      "accuracy_7class": 0.8696,
+      "danger_recall": 0.9366,
+      "false_alarm_rate": 0.0238,
+      "per_class_acc": {
+        "landslide": 0.7083,
+        "fallen_tree": 0.8333,
+        "rockfall": 0.7083,
+        "flooded_road": 0.8846,
+        "road_work": 1.0,
+        "animal_crossing": 0.9091,
+        "clear": 0.9762
+      },
+      "confusion": {
+        "landslide": {
+          "landslide": 17,
+          "rockfall": 3,
+          "clear": 1,
+          "flooded_road": 2,
+          "fallen_tree": 1
+        },
+        "fallen_tree": {
+          "fallen_tree": 20,
+          "landslide": 1,
+          "clear": 3
+        },
+        "rockfall": {
+          "rockfall": 17,
+          "landslide": 3,
+          "fallen_tree": 1,
+          "animal_crossing": 1,
+          "clear": 2
+        },
+        "flooded_road": {
+          "flooded_road": 23,
+          "clear": 2,
+          "landslide": 1
+        },
+        "road_work": {
+          "road_work": 22
+        },
+        "animal_crossing": {
+          "animal_crossing": 20,
+          "road_work": 1,
+          "clear": 1
+        },
+        "clear": {
+          "clear": 41,
+          "fallen_tree": 1
+        }
+      }
+    },
+    "val_v1_locked": {
+      "total": 71,
+      "accuracy_7class": 0.9014,
+      "danger_recall": 0.9231,
+      "false_alarm_rate": 0.0526,
+      "per_class_acc": {
+        "landslide": 0.9091,
+        "fallen_tree": 0.75,
+        "rockfall": 0.8889,
+        "flooded_road": 0.75,
+        "road_work": 1.0,
+        "animal_crossing": 1.0,
+        "clear": 0.9474
+      },
+      "confusion": {
+        "landslide": {
+          "landslide": 10,
+          "clear": 1
+        },
+        "fallen_tree": {
+          "fallen_tree": 6,
+          "landslide": 1,
+          "clear": 1
+        },
+        "rockfall": {
+          "rockfall": 8,
+          "landslide": 1
+        },
+        "flooded_road": {
+          "flooded_road": 6,
+          "clear": 2
+        },
+        "road_work": {
+          "road_work": 8
+        },
+        "animal_crossing": {
+          "animal_crossing": 8
+        },
+        "clear": {
+          "clear": 18,
+          "fallen_tree": 1
+        }
+      }
+    }
+  }
+}

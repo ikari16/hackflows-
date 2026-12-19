@@ -139,7 +139,7 @@
     "camera_mount": "rear_fixed_windshield",
     "esp32_transport": "simulator",
     "serial": {
-      "port": "/dev/ttyUSB0",
+      "port": "/dev/ttyS2",
       "baudrate": 115200,
       "timeout_sec": 0.5
     },

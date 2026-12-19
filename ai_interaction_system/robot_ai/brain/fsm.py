@@ -166,7 +166,8 @@ class InteractionOrchestrator:
         )
         self.active_timers: List[Dict[str, Any]] = []
         self.last_weather: Optional[Dict[str, Any]] = None
-        self.hazard_detector = DistantHazardDetector(self.llm_engine)
+        hazard_mode = str(cfg.get("hazard_vision", {}).get("engine_mode", "local_first"))
+        self.hazard_detector = DistantHazardDetector(self.llm_engine, engine_mode=hazard_mode)
 
         self._lock = threading.RLock()
         self.state: RobotState = RobotState.IDLE
@@ -1581,6 +1582,7 @@ class InteractionOrchestrator:
                 },
                 "reminders": self.reminders.get_state(),
                 "wake_words": self.wake_words.get_state(),
+                "hazard_vision": self.hazard_detector.get_status(),
             }
 
     def update_settings(self, patch: Dict[str, Any], persist: bool = True) -> Dict[str, Any]:
@@ -1626,6 +1628,13 @@ class InteractionOrchestrator:
                     m_cfg["webhook_type"] = str(muse_patch["webhook_type"]).strip()
                 self.muse.reload(self.cfg)
 
+            hz_patch = patch.get("hazard_vision")
+            if isinstance(hz_patch, dict):
+                hz_cfg = self.cfg.setdefault("hazard_vision", {})
+                if "engine_mode" in hz_patch and hz_patch["engine_mode"]:
+                    mode = self.hazard_detector.set_engine_mode(str(hz_patch["engine_mode"]))
+                    hz_cfg["engine_mode"] = mode
+
             self.llm_engine.reload(self.cfg)
             self.ui_frame.active_provider = self.llm_engine.active_provider
             self.ui_frame.active_provider_label = self.llm_engine.get_active_label()
@@ -1641,6 +1650,7 @@ class InteractionOrchestrator:
                         },
                         "navigation": self.cfg.get("navigation", {}),
                         "muse_agent": self.cfg.get("muse_agent", {}),
+                        "hazard_vision": self.cfg.get("hazard_vision", {"engine_mode": self.hazard_detector.engine_mode}),
                     },
                 )
 
