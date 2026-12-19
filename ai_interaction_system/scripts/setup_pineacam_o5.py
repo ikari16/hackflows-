@@ -1,11 +1,10 @@
-"""【松果 CAM 板端一键配置脚本】严格遵循官方 docs/03-CPM-Harness.md 规范生成 /root/o5_config.json.
+"""【松果 CAM 板端一键配置脚本】严格遵循官方 1.1.12 config.example.json 生成 /root/o5_config.json.
 
-功能：
-  1. 自动从 /maixapp/modelbest/current/apps/map_omni_cam2/config.example.json 完整拷贝基础字段（绝不漏字段）；
-  2. 写入“星果燃油车 AI 行动副驾”专属 taskPrompt、zh-female-bright 音色、video 全模态模式与防回声友好音量；
-  3. 自动注册 7 个 StarCone 自定义 HTTP 工具（远距路障预警爆闪 / 控灯 / 下车防遗忘 / Muse 安全门控 / 导航）；
-  4. 可选开启 background 后台多步委派，直接指向本机动态多模型商代理（http://127.0.0.1:8080/v1），
-     实现在手机 /settings 页面热切换 MAP/GX10/通义/DeepSeek 而无需重启 O5 Harness！
+特性：
+  1. 完整继承 /maixapp/modelbest/current/apps/map_omni_cam2/config.example.json 全部字段（保留原厂 AEC 消回声校准音量 outputVolume=14）；
+  2. 写入“星果燃油车 AI 行动副驾”专属 taskPrompt、builtin:zh-female-bright.wav 音色、video 实时全模态模式；
+  3. 自动注入 8 个 StarCone 车载自定义 HTTP 工具（远距滑坡/倒树爆闪、氛围灯、下车防遗忘、类 Muse 安全门控、导航 ETA、四皮肤切换与敲木鱼/防困）；
+  4. 可选 --enable-background 开启后台委派并直指本机动态多模型商代理（http://127.0.0.1:8080/v1），默认关闭以保证扫码免 Key 零报错首跑。
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ import copy
 import json
 import sys
 from pathlib import Path
+from typing import Optional
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -29,10 +29,10 @@ DEFAULT_TARGET = Path("/root/o5_config.json")
 def generate_o5_config(
     base_cfg: dict,
     starcone_url: str = "http://127.0.0.1:8080",
-    enable_background: bool = True,
+    enable_background: bool = False,
     amap_key: str = "",
-    voice: str = "builtin:zh-female-bright",
-    output_volume: int = 72,
+    voice: str = "builtin:zh-female-bright.wav",
+    output_volume: Optional[int] = None,
     auto_start: bool = False,
 ) -> dict:
     cfg = copy.deepcopy(base_cfg)
@@ -45,14 +45,13 @@ def generate_o5_config(
     fg["taskPrompt"] = O5_COPILOT_TASK_PROMPT
     fg["autoStartSession"] = bool(auto_start)
 
-    audio = cfg.setdefault("audio", {})
-    audio["outputVolume"] = max(20, min(100, int(output_volume)))
-
-    # 前台记忆保持开启，支撑长途连续上下文与无缝续接
-    mem = cfg.setdefault("foregroundMemory", {})
-    mem["enabled"] = True
+    if output_volume is not None:
+        audio = cfg.setdefault("audio", {})
+        audio["outputVolume"] = max(5, min(100, int(output_volume)))
 
     if enable_background:
+        mem = cfg.setdefault("foregroundMemory", {})
+        mem["enabled"] = True
         bg = cfg.setdefault("background", {})
         bg["enabled"] = True
         bg["endpoint"] = f"{starcone_url.rstrip('/')}/v1"
@@ -76,24 +75,24 @@ def main() -> None:
     parser.add_argument("--example", type=Path, default=DEFAULT_EXAMPLE, help="官方 config.example.json 路径")
     parser.add_argument("--output", type=Path, default=DEFAULT_TARGET, help="输出路径（默认 /root/o5_config.json）")
     parser.add_argument("--starcone-url", type=str, default="http://127.0.0.1:8080", help="本机 StarCone 服务地址")
-    parser.add_argument("--amap-key", type=str, default="", help="可选：填入高德地图 Web Key 同步开启 O5 原生 map_search")
-    parser.add_argument("--voice", type=str, default="builtin:zh-female-bright", help="O5 内置音色")
-    parser.add_argument("--volume", type=int, default=72, help="外放音量 0~100（过高易有回声，建议 65~75）")
-    parser.add_argument("--no-background", action="store_true", help="暂不开启后台委派模型")
+    parser.add_argument("--amap-key", type=str, default="", help="可选：高德地图 Web Key")
+    parser.add_argument("--voice", type=str, default="builtin:zh-female-bright.wav", help="O5 内置音色")
+    parser.add_argument("--volume", type=int, default=None, help="可选：覆盖默认 AEC 校准音量")
+    parser.add_argument("--enable-background", action="store_true", help="开启后台多步委派（需在 /settings 配好支持 FC 的模型商或 GX10）")
     parser.add_argument("--auto-start", action="store_true", help="进入 O5 Harness 应用自动开始会话")
     args = parser.parse_args()
 
     if args.example.exists():
         base_cfg = json.loads(args.example.read_text(encoding="utf-8"))
-        print(f"[INFO] 已加载松果官方基础模板: {args.example}")
+        print(f"[INFO] 已加载松果官方 1.1.12 基础模板: {args.example}")
     else:
-        print(f"[WARN] 未找到 {args.example}，将使用内置兼容骨架生成预览配置（上板请用默认路径运行）")
+        print(f"[WARN] 未找到 {args.example}，将使用内置兼容骨架生成预览配置")
         base_cfg = {"foreground": {}, "background": {}, "tools": {}, "audio": {}, "log": {"level": "info"}}
 
     merged = generate_o5_config(
         base_cfg,
         starcone_url=args.starcone_url,
-        enable_background=not args.no_background,
+        enable_background=args.enable_background,
         amap_key=args.amap_key,
         voice=args.voice,
         output_volume=args.volume,
@@ -103,8 +102,8 @@ def main() -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[OK] 已成功写入松果 O5 Harness 配置: {args.output}")
-    print(f"     已注入 {len(merged['tools']['custom']['http'])} 个 StarCone 车载自定义 HTTP 工具！")
-    print("     提醒：写完配置前请先在松果首页退出 O5 Harness，写完后再重新点开「O5 Harness」即可生效！")
+    print(f"     音色: {merged['foreground']['voice']} | 音量: {merged.get('audio', {}).get('outputVolume', 'default')}")
+    print(f"     已注入 {len(merged['tools']['custom']['http'])} 个 StarCone 车载与四皮肤自定义 HTTP 工具！")
 
 
 if __name__ == "__main__":
