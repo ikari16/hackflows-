@@ -1,4 +1,4 @@
-"""松果 CAM 后置固定视角摄像头抓拍模块（面向前挡风玻璃拍路况/风景，支持 OpenCV/fswebcam/无摄像头演示兜底）."""
+"""松果 CAM 后置固定视角摄像头抓拍模块（优先使用 MaixPy 并严格遵循拍完即 close() 防 AX_POOL 重启规范）."""
 
 from __future__ import annotations
 
@@ -20,18 +20,45 @@ _FALLBACK_DEMO_JPEG = bytes.fromhex(
 
 
 class RearRoadCamera:
-    """封装松果 CAM 后置固定视角摄像头，按需抓取单帧 JPEG，平时不占算力与功耗."""
+    """封装松果 CAM 后置固定视角摄像头（MaixPy -> OpenCV -> fswebcam/ffmpeg -> 演示兜底）."""
 
     def __init__(self, cfg: Dict[str, Any]) -> None:
         cam_cfg = cfg.get("camera", {})
         self.device_index: int = int(cam_cfg.get("device_index", 0))
         self.width: int = int(cam_cfg.get("width", 640))
         self.height: int = int(cam_cfg.get("height", 480))
-        self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 78))
+        self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 85))
 
     def capture_jpeg(self, allow_fallback: bool = True) -> Optional[bytes]:
-        """抓取一帧后置摄像头 JPEG 字节流."""
-        # 1. 优先尝试 OpenCV (cv2)
+        """抓取一帧后置摄像头 JPEG；在松果 CAM 上严格拍完即 close() 释放 AX_POOL 避免重启."""
+        # 1. 优先尝试松果 CAM 原生 MaixPy (docs/02-模型API.md & docs/04-板端开发.md 官方推荐用法)
+        try:
+            from maix import camera as maix_camera  # type: ignore
+
+            cam = None
+            try:
+                cam = maix_camera.Camera(self.width, self.height)
+                img = None
+                # 丢弃前 2 帧让 AE 自动曝光适应前挡风玻璃逆光
+                for _ in range(3):
+                    img = cam.read()
+                if img is not None:
+                    jpeg_bytes = bytes(img.to_jpeg(self.jpeg_quality).to_bytes())
+                    if len(jpeg_bytes) > 100:
+                        return jpeg_bytes
+            finally:
+                # 官方硬性规定：必须在调用模型 API 前关闭摄像头，否则下次初始化会触发 AX_POOL 报错重启！
+                if cam is not None:
+                    try:
+                        cam.close()
+                    except Exception:
+                        pass
+        except ImportError:
+            logger.debug("非 MaixPy 环境，尝试 OpenCV 抓拍")
+        except Exception as exc:
+            logger.warning("MaixPy 抓拍异常（若 O5 Harness 正独占摄像头属正常现象）: %s", exc)
+
+        # 2. 尝试 OpenCV (cv2)
         try:
             import cv2  # type: ignore
 
@@ -39,7 +66,6 @@ class RearRoadCamera:
             if cap.isOpened():
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-                # 丢弃前 2 帧让自动曝光稳定（前挡风玻璃逆光场景尤为重要）
                 frame = None
                 for _ in range(3):
                     ok, f = cap.read()
@@ -61,7 +87,7 @@ class RearRoadCamera:
         except Exception as exc:
             logger.warning("OpenCV 抓拍异常: %s", exc)
 
-        # 2. 尝试 Linux (松果 CAM) fswebcam / ffmpeg
+        # 3. 尝试 Linux fswebcam / ffmpeg
         tmp_path: Optional[str] = None
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as f:

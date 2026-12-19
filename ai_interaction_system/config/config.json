@@ -25,17 +25,17 @@
     "fallback_order": ["pinecone_builtin", "gx10_private", "dashscope", "deepseek", "offline"],
     "providers": {
       "pinecone_builtin": {
-        "label": "松果内置模型 (OpenBMB MiniCPM · 优先)",
+        "label": "OpenBMB MAP 平台 (MiniCPM-V-4.7 / MiniCPM5 · 官方优先)",
         "enabled": true,
-        "base_url": "http://127.0.0.1:8000/v1",
-        "api_key_env": "PINECONE_MODEL_API_KEY",
-        "api_key": "pinecone-local",
-        "model": "minicpm-o",
-        "vision_model": "minicpm-v",
+        "base_url": "https://api.modelbest.cn/v1",
+        "api_key_env": "MAP_API_KEY",
+        "api_key": "",
+        "model": "MiniCPM5-2B",
+        "vision_model": "MiniCPM-V-4.7-35B-A3B",
         "supports_vision": true,
-        "timeout_sec": 5.0,
+        "timeout_sec": 6.0,
         "force_json": false,
-        "notes": "优先调用松果 CAM 内置或 OpenBMB 官方 MiniCPM 全模态/视觉模型"
+        "notes": "松果 CAM 官方 MAP 平台：扫码绑定后 O5 Harness 免 Key 实时全模态；自定义程序填 MAP 个人 API Key 调用"
       },
       "gx10_private": {
         "label": "华硕 GX10 私有超算大脑 (家庭/展台私有云)",

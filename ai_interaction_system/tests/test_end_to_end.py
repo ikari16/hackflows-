@@ -75,6 +75,7 @@ class TestFastRulesAndMultiProviderRouter(unittest.TestCase):
 
     def test_pinecone_builtin_is_highest_priority_by_default(self) -> None:
         cfg = load_config(load_runtime=False)
+        cfg["ai_backends"]["providers"]["pinecone_builtin"]["api_key"] = "map-demo-key"
         engine = MultiProviderAIEngine(cfg)
         self.assertEqual(engine.active_provider, "pinecone_builtin")
         chain = engine._build_candidate_chain(require_vision=True)
@@ -273,6 +274,51 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         ):
             with urlopen_smart(f"http://127.0.0.1:{self.ui_port}{route}", timeout=5.0) as r:
                 self.assertIn(marker, r.read().decode("utf-8"))
+
+
+        # Verify MAP Platform official defaults in config.json
+        cfg = load_config(load_runtime=False)
+        p_cfg = cfg["ai_backends"]["providers"]["pinecone_builtin"]
+        self.assertEqual(p_cfg["base_url"], "https://api.modelbest.cn/v1")
+        self.assertEqual(p_cfg["vision_model"], "MiniCPM-V-4.7-35B-A3B")
+
+    def test_o5_harness_custom_http_tools_and_dynamic_proxy(self) -> None:
+        """验证松果 CAM O5 Harness 7 个自定义 HTTP 工具及 /v1/chat/completions 透明后台模型代理."""
+        tools_meta = self._ui_get_json("/api/v1/harness/tools")
+        self.assertEqual(len(tools_meta["http"]), 7)
+
+        # 1. 前台 MiniCPM-o 5 看到滑坡立刻触发 report_distant_hazard
+        hz_tool = self._ui_post_json(
+            "/api/v1/harness/tool/report_distant_hazard",
+            {"hazard": "landslide", "detail": "前方弯道出现山体滑坡，请立刻减速！"},
+        )
+        self.assertTrue(hz_tool["ok"])
+        self.assertEqual(self.esp_sim.get_simulator_state()["light_mode"], "alert_hazard")
+
+        # 2. 前台调用 control_cabin_light + record_offcar_item + trigger_engine_off_reminder
+        light_res = self._ui_post_json(
+            "/api/v1/harness/tool/control_cabin_light",
+            {"mode": "breathe", "color": "落日橙", "brightness": 65},
+        )
+        self.assertTrue(light_res["ok"])
+        self.assertEqual(self.esp_sim.get_simulator_state()["light_rgb"], [255, 105, 25])
+
+        rec_res = self._ui_post_json(
+            "/api/v1/harness/tool/record_offcar_item",
+            {"item": "伴手礼", "location": "后备箱", "is_todo": False},
+        )
+        self.assertIn("后备箱的伴手礼", rec_res["spoken_reply"])
+
+        park_res = self._ui_post_json("/api/v1/harness/tool/trigger_engine_off_reminder", {})
+        self.assertIn("后备箱的伴手礼", park_res["spoken_reply"])
+
+        # 3. 后台委派动态模型透明代理（离线态也返回标准 OpenAI 格式，确保 O5 Harness 绝不报错）
+        proxy_res = self._ui_post_json(
+            "/v1/chat/completions",
+            {"model": "starcone-active", "messages": [{"role": "user", "content": "测试"}]},
+        )
+        self.assertIn("choices", proxy_res)
+        self.assertTrue(proxy_res["choices"][0]["message"]["content"])
 
 
 if __name__ == "__main__":

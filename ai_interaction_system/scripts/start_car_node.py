@@ -1,4 +1,9 @@
-"""【真正车载独立模式 · 部署于松果 CAM】车上无需超算！松果单机直跑大脑网关 + 四页 UI + 语音唤醒 + 后置前视眼 + 串口直连 ESP32."""
+"""【松果 CAM 真车载部署入口】支持两种运行模式：
+  1. --harness-companion (推荐!): 配合松果官方 O5 Harness 同机共存——O5 独占麦克风/喇叭/后置镜头跑实时全模态
+     MiniCPM-o 5，本进程仅占 ~25MB 内存，专职提供 7 个 O5 HTTP 自定义工具、串口控 ESP32-S3、手机四页控制台
+     与 /v1/chat/completions 动态多模型商代理（彻底避免硬件设备冲突！）
+  2. 独立全权模式 (默认不带 --harness-companion): 本进程接管抓拍、语音播报与四页 Web UI，无需启动 O5 Harness。
+"""
 
 from __future__ import annotations
 
@@ -16,22 +21,28 @@ from robot_ai.brain.fsm import InteractionOrchestrator
 from robot_ai.brain.server import GX10BrainServer
 from robot_ai.config_loader import load_config
 from robot_ai.hardware.transport import create_esp32_transport
+from robot_ai.pinecone.board_env import PineacamBusyGuard
 from robot_ai.pinecone.camera import RearRoadCamera
 from robot_ai.pinecone.client import PineconeVoiceClient
 from robot_ai.pinecone.ui_server import PineconeUIServer
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="启动松果 CAM 燃油车 AI 副驾独立一体机（无需车内放超算）")
+    parser = argparse.ArgumentParser(description="启动松果 CAM 燃油车 AI 副驾服务")
     parser.add_argument("--config", type=str, default=None, help="自定义 config.json 路径")
     parser.add_argument(
         "--esp32",
         choices=["serial", "tcp", "simulator"],
-        default="serial",
-        help="ESP32-S3 连接方式（实车推荐 serial 串口直连）",
+        default="simulator",
+        help="ESP32-S3 连接方式（未接 ESP32 时用 simulator，接线后改 serial）",
     )
     parser.add_argument("--serial-port", type=str, default=None, help="覆盖串口路径，如 /dev/ttyUSB0 或 /dev/ttyS1")
     parser.add_argument("--ui-port", type=int, default=None, help="覆盖四页 Web UI 端口（默认 8090）")
+    parser.add_argument(
+        "--harness-companion",
+        action="store_true",
+        help="松果 O5 Harness 共存伴侣模式（不抢占麦克风/扬声器/摄像头，专供 O5 HTTP 工具 + 串口 + 手机网页）",
+    )
     parser.add_argument("--no-mic", action="store_true", help="仅启动 UI 与 API 服务，不开启麦克风循环")
     args = parser.parse_args()
 
@@ -51,13 +62,19 @@ def main() -> None:
 
     def on_sensor(msg: dict) -> None:
         if orch_holder:
-            orch_holder[0].handle_sensor_message(msg, synthesize_audio=True)
+            # O5 Harness 共存模式下不抢占扬声器，仅更新状态/灯光并按需合成
+            orch_holder[0].handle_sensor_message(msg, synthesize_audio=(not args.harness_companion))
 
     transport = create_esp32_transport(cfg, on_sensor_msg=on_sensor)
+    capture_fn = (
+        None
+        if args.harness_companion
+        else (lambda: camera.capture_jpeg(allow_fallback=True))
+    )
     orch = InteractionOrchestrator(
         cfg,
         esp32_transport=transport,
-        camera_capture_fn=lambda: camera.capture_jpeg(allow_fallback=True),
+        camera_capture_fn=capture_fn,
     )
     orch_holder.append(orch)
 
@@ -76,28 +93,39 @@ def main() -> None:
     )
     ui_port = ui_srv.start_background()
 
-    logging.info("=" * 68)
-    logging.info("星果 (StarCone) 燃油车 AI 副驾独立一体机已就绪！")
-    logging.info("  • 松果触摸屏纯享萌脸 : http://127.0.0.1:%d/face", ui_port)
-    logging.info("  • 手机账号与模型切换 : http://<松果IP>:%d/settings", ui_port)
-    logging.info("  • 台下导演无线遥控台 : http://<松果IP>:%d/director", ui_port)
-    logging.info("  • 今日出行旅拍手账页 : http://<松果IP>:%d/journal", ui_port)
-    logging.info("=" * 68)
+    mode_label = "O5 Harness 共存伴侣模式（零外设冲突）" if args.harness_companion else "独立全权模式"
+    logging.info("=" * 70)
+    logging.info("星果 (StarCone) 燃油车 AI 副驾已就绪 —— [%s]", mode_label)
+    logging.info("  • O5 Harness HTTP 工具前缀 : http://127.0.0.1:%d/api/v1/harness/tool/", brain_port)
+    logging.info("  • O5 后台动态模型代理      : http://127.0.0.1:%d/v1", brain_port)
+    logging.info("  • 手机/电脑纯享副驾屏      : http://<松果IP>:%d/face", ui_port)
+    logging.info("  • 手机设置与下车清单       : http://<松果IP>:%d/settings", ui_port)
+    logging.info("  • 导演遥控与路障模拟台     : http://<松果IP>:%d/director", ui_port)
+    logging.info("  • 今日出行旅拍手账         : http://<松果IP>:%d/journal", ui_port)
+    logging.info("=" * 70)
 
-    client = PineconeVoiceClient(cfg, enable_speaker=True, camera=camera)
-    client.start_audio_poller()
+    busy_guard = PineacamBusyGuard()
+    if not args.harness_companion:
+        busy_guard.acquire()
+
+    client = None
+    if not args.harness_companion:
+        client = PineconeVoiceClient(cfg, enable_speaker=True, camera=camera)
+        client.start_audio_poller()
 
     try:
-        if args.no_mic or not client.audio_io.has_microphone():
-            logging.info("当前运行于 UI + 传感器 + 后台播报模式（按 Ctrl+C 退出）...")
+        if args.harness_companion or args.no_mic or (client and not client.audio_io.has_microphone()):
+            logging.info("服务常驻运行中（按 Ctrl+C 安全退出）...")
             while True:
                 time.sleep(1.0)
-        else:
+        elif client is not None:
             client.run_microphone_loop()
     except KeyboardInterrupt:
         logging.info("正在安全关闭车载副驾系统...")
     finally:
-        client.stop_audio_poller()
+        if client is not None:
+            client.stop_audio_poller()
+        busy_guard.release()
         orch.close()
         ui_srv.stop()
         brain_srv.stop()

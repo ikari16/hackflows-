@@ -12,6 +12,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional
 
 from robot_ai.brain.fsm import InteractionOrchestrator
+from robot_ai.pinecone.harness_bridge import (
+    build_o5_custom_http_tools,
+    handle_o5_tool_call,
+    proxy_openai_chat_completions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +94,9 @@ class GX10BrainServer:
                     return
                 if path == "/api/v1/muse":
                     self._send_json({"ok": True, **orch.muse.get_state()})
+                    return
+                if path == "/api/v1/harness/tools":
+                    self._send_json({"ok": True, "http": build_o5_custom_http_tools()})
                     return
                 if path == "/api/v1/journal":
                     self._send_json(orch.journal.get_payload())
@@ -264,6 +272,15 @@ class GX10BrainServer:
 
                 if path == "/api/v1/journal/summarize":
                     self._send_json(orch.summarize_journal())
+                    return
+
+                if path.startswith("/api/v1/harness/tool/"):
+                    tool_name = path.split("/api/v1/harness/tool/", 1)[1].strip("/")
+                    self._send_json(handle_o5_tool_call(orch, tool_name, body))
+                    return
+
+                if path == "/v1/chat/completions":
+                    self._send_json(proxy_openai_chat_completions(orch, body))
                     return
 
                 self._send_json({"ok": False, "error": "not_found"}, status=HTTPStatus.NOT_FOUND)

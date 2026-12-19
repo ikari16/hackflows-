@@ -794,7 +794,7 @@ class PineconeUIServer:
                 self.end_headers()
 
             def do_POST(self) -> None:  # noqa: N802
-                if self.path.startswith("/api/v1/"):
+                if self.path.startswith("/api/v1/") or self.path.startswith("/v1/"):
                     self._proxy("POST", self.path)
                     return
                 self.send_response(HTTPStatus.NOT_FOUND)
