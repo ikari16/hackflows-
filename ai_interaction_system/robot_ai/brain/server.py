@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import shutil
+import subprocess
 import threading
 import urllib.parse
 from http import HTTPStatus
@@ -35,9 +37,35 @@ class GX10BrainServer:
         self.port = port
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
+        self._speaker_volume_pct: int = 80
+
+    def _set_hw_speaker_volume(self, pct: int) -> int:
+        pct = max(0, min(100, int(pct)))
+        self._speaker_volume_pct = pct
+        if shutil.which("amixer"):
+            tx_dig = int(round(pct * 0.42))
+            for args in (
+                ["DAC MUTE", "on" if pct <= 0 else "off"],
+                ["TX LEFT ANA GAIN", "49"],
+                ["TX RIGHT ANA GAIN", "49"],
+                ["TX LEFT DIG GAIN", str(tx_dig)],
+                ["TX RIGHT DIG GAIN", str(tx_dig)],
+            ):
+                try:
+                    subprocess.run(
+                        ["amixer", "-c", "0", "sset", *args],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=1.5,
+                        check=False,
+                    )
+                except Exception:
+                    pass
+        return pct
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         orch = self.orchestrator
+        srv = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, fmt: str, *args: Any) -> None:
@@ -94,6 +122,9 @@ class GX10BrainServer:
                     return
                 if path == "/api/v1/wake_words":
                     self._send_json(orch.wake_words.get_state())
+                    return
+                if path == "/api/v1/hardware/volume":
+                    self._send_json({"ok": True, "volume": srv._speaker_volume_pct})
                     return
                 if path == "/api/v1/muse":
                     self._send_json({"ok": True, **orch.muse.get_state()})
@@ -295,6 +326,11 @@ class GX10BrainServer:
 
                 if path == "/api/v1/wake_words/runtime":
                     self._send_json(orch.wake_words.report_runtime(body))
+                    return
+
+                if path == "/api/v1/hardware/volume":
+                    vol = srv._set_hw_speaker_volume(int(body.get("volume", srv._speaker_volume_pct)))
+                    self._send_json({"ok": True, "volume": vol})
                     return
 
                 if path == "/api/v1/settings":

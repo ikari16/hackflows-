@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from robot_ai.net_utils import urlopen_smart
+from robot_ai.pinecone.debug_hub_html import DEBUG_HUB_HTML
 
 logger = logging.getLogger(__name__)
 
@@ -328,6 +329,7 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   <div class="nav">
     <h1 style="font-size:19px;">车主设置 · 唤醒词 / 模型商 / 下车清单 / Muse & 导航</h1>
     <div style="display:flex;gap:8px;">
+      <a href="/debug" style="background:#0e4a4e;color:#9efffa;font-weight:600;">集成调试台</a>
       <a href="/tuanzi">四皮肤动态屏</a>
       <a href="/face">纯享副驾屏</a>
       <a href="/director">导演遥控台</a>
@@ -755,6 +757,7 @@ DIRECTOR_HTML = r"""<!DOCTYPE html>
   <div class="nav">
     <h1 style="font-size:18px;">星果 · 路演导演遥控与全能力演示台</h1>
     <div style="display:flex;gap:8px;">
+      <a href="/debug" style="background:#0e4a4e;color:#9efffa;font-weight:600;">集成调试台</a>
       <a href="/tuanzi">四皮肤动态屏</a>
       <a href="/face">纯享副驾屏</a>
       <a href="/settings">设置/清单</a>
@@ -892,6 +895,7 @@ JOURNAL_HTML = r"""<!DOCTYPE html>
   <div class="nav">
     <h1 style="font-size:20px;">今日出行情绪、路障记录与旅拍手账</h1>
     <div style="display:flex;gap:8px;">
+      <a href="/debug" style="background:#0e4a4e;color:#9efffa;font-weight:600;">集成调试台</a>
       <a href="/face">纯享副驾屏</a>
       <a href="/settings">设置/清单</a>
       <a href="/director">遥控台</a>
@@ -959,6 +963,8 @@ class PineconeUIServer:
             "/index.html": FACE_HTML.encode("utf-8"),
             "/face": FACE_HTML.encode("utf-8"),
             "/tuanzi": tuanzi_bytes if tuanzi_bytes is not None else FACE_HTML.encode("utf-8"),
+            "/debug": DEBUG_HUB_HTML.encode("utf-8"),
+            "/console": DEBUG_HUB_HTML.encode("utf-8"),
             "/settings": SETTINGS_HTML.encode("utf-8"),
             "/director": DIRECTOR_HTML.encode("utf-8"),
             "/journal": JOURNAL_HTML.encode("utf-8"),
