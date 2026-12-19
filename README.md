@@ -102,10 +102,13 @@ ssh root@192.168.43.23 "bash /root/starcone/scripts/restore_launcher.sh"
 
 ---
 
-## 四、 核心文档导航（给队友与交接人员）
+## 四、 核心文档导航（给队友、交接人员与 Codex）
 
 | 文档 | 面向读者 | 核心内容 |
 | :--- | :--- | :--- |
+| **[AGENTS.md](./AGENTS.md)** | **Codex / Coding Agent** | 仓库自动入口：架构约束、防踩坑铁律、测试基线与 P0 优先任务 |
+| **[Codex 无缝交接手册](./docs/CODEX_HANDOFF.md)** | `ik76` → Codex | 复制即用的首条提示词、实机状态快照、已知大坑速查 |
+| **[GX10 远距路障微调训练全流程](./ai_interaction_system/training/GX10_HAZARD_FINETUNE_GUIDE.md)** | `ik76` / 训练开发 | GX10 连 Mac、6 类路障采集标注、LoRA 微调、部署回 `hazard_detector.py` |
 | **[项目现状审计与下一步落地路线图](./docs/PROJECT_STATUS_AND_ROADMAP.md)** | `ik76` / `stefan` | 已完成工作全清单、未落地差距分析、P0→P2 清晰推进顺序 |
 | **[全量 API、工具与外部联动接口规范](./docs/API_AND_INTERFACE_SPEC.md)** | 全体研发 / 手机联调 | 24 个 HTTP 接口、8 个 O5 工具、唤醒词/音量/导航/Muse 手机桥接入规范 |
 | **[系统架构与 ESP32 V2 通信协议](./docs/ARCHITECTURE_AND_PROTOCOL.md)** | `stefan` / `北辰浅港` / `晴天` | 端云手机拓扑、松果外设独占约束、ESP32 JSON Lines V2 完整帧定义 |
