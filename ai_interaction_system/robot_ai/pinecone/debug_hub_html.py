@@ -612,59 +612,164 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- ==================== 视图 3：Muse 手机联动桥 ==================== -->
+      <!-- ==================== 视图 3：云端 MCP 与机器人账号联动桥 ==================== -->
       <div class="view" id="v-muse">
         <div class="section">
           <div class="sec-hd">
-            <span class="sec-title">Muse 手机执行桥（车端起草与安全门控 → 手机端真执行）</span>
+            <span class="sec-title">Muse 云端行动中枢（驾驶负荷门控 → 云端 MCP / 机器人账号真实执行）</span>
             <span class="sec-note" id="museStateTxt">无待办事务</span>
           </div>
           <div class="sec-body">
-            <div class="g3">
-              <button onclick="quickText('帮我给老婆发个消息说前方堵车晚到20分钟')">起草：给家人发消息</button>
-              <button onclick="quickText('帮我在目的地附近订个湘菜馆两人位')">起草：联动 ETA 订餐厅</button>
-              <button onclick="quickText('帮我点一杯热美式外卖')">起草：预约沿途外卖</button>
+            <div class="wrap">
+              <button class="sm" onclick="quickText('帮我给老婆发个消息说前方堵车晚到20分钟')">报平安 · 家人消息</button>
+              <button class="sm" onclick="quickText('帮我写个待办：明天上午9点给客户发项目报价')">写云端日程/待办</button>
+              <button class="sm" onclick="quickText('快到家了帮我提前打开家里客厅空调')">车家互联 · 开空调</button>
+              <button class="sm" onclick="quickText('帮我在目的地附近订个湘菜馆两人位')">联动 ETA 订餐厅</button>
+              <button class="sm" onclick="quickText('帮我顺路自提点一杯热美式')">顺路咖啡自提</button>
             </div>
-            <div class="row">
-              <button class="ok" onclick="doPost('/api/v1/muse/approve',{method:'console_approve',synthesize_audio:false},'Muse授权')">授权并推给手机执行</button>
+            <div class="row" style="flex-wrap:wrap;">
+              <button class="ok" onclick="doPost('/api/v1/muse/approve',{method:'console_approve',synthesize_audio:false},'Muse授权')">授权并执行云端通道</button>
               <button class="ghost" onclick="sensor('wave',{distance_mm:95},'挥手盲操授权')">模拟 VL53L0X 挥手授权</button>
               <button class="ghost" onclick="doPost('/api/v1/muse/cancel',{synthesize_audio:false},'取消Muse')">取消当前任务</button>
             </div>
 
-            <!-- 手机真实拉起卡片：在手机浏览器打开本页时，可直接唤起系统短信 / 高德 / 美团 / 企微 -->
+            <!-- 手机直达 + 最新真实回执 -->
             <div class="bridge-box">
               <div class="bridge-title">
-                <span>手机端真实执行通道（免写原生 App，直接联动真机）</span>
+                <span>实时云端回执 & 手机直达入口</span>
                 <span class="mono" style="font-size:11px;color:var(--text-3);" id="bridgeBadge">待命中</span>
               </div>
               <div style="font-size:12.5px;color:var(--text-2);" id="bridgeDesc">
-                起草并授权任务后，此处会自动生成手机真实可执行入口（同时自动推送下方配置的飞书 / 企微 / Bark / MacroDroid Webhook）。
+                接入下方任意标准 MCP Server 或机器人账号后，挥手授权将直接执行真实云端调用并推送至手机/群聊/智能家居。
               </div>
               <div class="bridge-links" id="bridgeLinks">
                 <a id="lnkSms" href="sms:?body=%E5%89%8D%E6%96%B9%E5%A0%B5%E8%BD%A6%E7%95%A5%E6%99%9A20%E5%88%86%E9%92%9F%E5%88%B0%EF%BC%8C%E6%94%BE%E5%BF%83%E3%80%82">拉起手机发短信</a>
-                <a id="lnkAmap" href="https://uri.amap.com/search?keyword=%E6%B9%98%E8%8F%9C%E9%A6%86" target="_blank">拉起高德找餐厅</a>
-                <a id="lnkFood" href="https://h5.waimai.meituan.com/waimai/mindex/home" target="_blank">拉起美团外卖</a>
+                <a id="lnkAmap" href="https://uri.amap.com/search?keyword=%E6%B9%98%E8%8F%9C%E9%A6%86" target="_blank">拉起高德地图</a>
+                <a id="lnkFood" href="https://h5.waimai.meituan.com/waimai/mindex/home" target="_blank">拉起美团自提</a>
               </div>
             </div>
           </div>
         </div>
 
+        <!-- 云端标准 MCP Server 生态接入（Streamable HTTP + 动态 tools/list） -->
         <div class="section">
           <div class="sec-hd">
-            <span class="sec-title">Webhook 真机推送配置（Bark / 飞书 / 企微 / 安卓 MacroDroid）</span>
-            <button class="sm primary" onclick="saveChannels()">保存通道</button>
+            <span class="sec-title">云端无线 MCP Server 接入（通用扩展至千款互联网 App）</span>
+            <span class="sec-note mono" id="mcpCountBadge">0 服务 · 0 工具</span>
+          </div>
+          <div class="sec-body">
+            <div>
+              <span class="lbl">一键填入主流 MCP 生态模板</span>
+              <div class="wrap" id="mcpPresetBtns"></div>
+            </div>
+            <div class="g2">
+              <div>
+                <span class="lbl">MCP 服务名称</span>
+                <input type="text" id="mcpNameIn" placeholder="例如：高德地图 MCP / 飞书日历 MCP / Zapier MCP" />
+              </div>
+              <div>
+                <span class="lbl">标准 MCP HTTP Endpoint URL</span>
+                <input type="text" id="mcpUrlIn" placeholder="https://mcp.amap.com/mcp?key=你的Key 或 http://IP:8900/mcp" />
+              </div>
+              <div>
+                <span class="lbl">Bearer Token / API Secret（可选）</span>
+                <input type="password" id="mcpTokIn" placeholder="无需 Token 可留空" />
+              </div>
+              <div>
+                <span class="lbl">自动路由适用场景</span>
+                <select id="mcpBindSel">
+                  <option value="all">全部场景自动匹配（推荐）</option>
+                  <option value="navigate_or_poi,book_restaurant">导航 / 沿途餐厅 / 天气</option>
+                  <option value="create_todo_or_event,send_message">日程待办 / 文档 / 发消息</option>
+                  <option value="smart_home_action">车家互联 / 智能家居</option>
+                  <option value="order_delivery">顺路自提 / 外卖自动化</option>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <button class="primary" onclick="addMcpServer()">接入并自动发现工具 (tools/list)</button>
+              <button class="ghost sm" onclick="loadMcpHub()">刷新列表</button>
+            </div>
+            <div id="mcpServerList" style="display:flex;flex-direction:column;gap:9px;"></div>
+          </div>
+        </div>
+
+        <!-- 多平台真实机器人账号接入（10大互联网平台原生协议） -->
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">多平台机器人账号接入（飞书 / 企微 / 钉钉 / 微信直推 / Bark / Telegram / 车家互联）</span>
+            <span class="sec-note mono" id="botCountBadge">0 个账号</span>
           </div>
           <div class="sec-body">
             <div class="g2">
               <div>
-                <span class="lbl">消息推送 / 手机自动化 Webhook URL</span>
-                <input type="text" id="hookInput" placeholder="https://api.day.app/你的Key 或 飞书/企微/MacroDroid 链接" />
+                <span class="lbl">平台类型</span>
+                <select id="botPlatSel" onchange="onBotPlatChange()">
+                  <option value="feishu">飞书群机器人（支持加签）</option>
+                  <option value="wecom">企业微信群机器人（Markdown）</option>
+                  <option value="dingtalk">钉钉群机器人（支持加签）</option>
+                  <option value="serverchan">Server酱（合规直推个人微信）</option>
+                  <option value="pushplus">PushPlus（直推微信/家庭群）</option>
+                  <option value="bark">Bark（iPhone 锁屏极速弹窗）</option>
+                  <option value="telegram">Telegram Bot 账号</option>
+                  <option value="discord">Discord Webhook</option>
+                  <option value="home_assistant">Home Assistant（车家互联控家电）</option>
+                  <option value="generic">Zapier / n8n / Make / IFTTT 通用 Webhook</option>
+                </select>
               </div>
               <div>
-                <span class="lbl">高德地图 Web 服务 Key（可选）</span>
-                <input type="password" id="amapInput" placeholder="留空则使用内置路网兜底" />
+                <span class="lbl">账号备注名</span>
+                <input type="text" id="botNameIn" placeholder="如：家庭飞书群 / 我的微信直推 / 家里客厅空调" />
+              </div>
+              <div>
+                <span class="lbl" id="botUrlLbl">Webhook URL / Bot Token</span>
+                <input type="text" id="botUrlIn" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/xxxx" />
+              </div>
+              <div>
+                <span class="lbl">自动分发标签</span>
+                <select id="botTagSel">
+                  <option value="all">全部通知均推送</option>
+                  <option value="family">仅家人/报平安/订餐 (family)</option>
+                  <option value="work">仅工作群/日程待办 (work)</option>
+                  <option value="home">仅车家互联指令 (home)</option>
+                  <option value="self">仅个人提醒/自提码 (self)</option>
+                </select>
+              </div>
+              <div>
+                <span class="lbl" id="botSecretLbl">加签 Secret / Bearer Token（可选）</span>
+                <input type="password" id="botSecretIn" placeholder="未开启加签可留空" />
+              </div>
+              <div>
+                <span class="lbl" id="botExtraLbl">扩展参数（Telegram ChatID / PushPlus 群组码，可选）</span>
+                <input type="text" id="botExtraIn" placeholder="飞书/企微/Bark 可留空" />
               </div>
             </div>
+            <div class="row">
+              <button class="primary" onclick="addRobotChannel()">保存机器人账号</button>
+              <button class="ghost sm" onclick="loadMcpHub()">刷新</button>
+            </div>
+            <div id="botChannelList" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+        </div>
+
+        <!-- 高德导航 Key + 兼容旧版 Webhook -->
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">高德地图 Web 服务 Key & 实时云端执行日志</span>
+            <button class="sm primary" onclick="saveChannels()">保存高德 Key</button>
+          </div>
+          <div class="sec-body">
+            <div class="g2">
+              <div>
+                <span class="lbl">高德地图 Web 服务 Key（解锁真实路线与沿途加油站）</span>
+                <input type="password" id="amapInput" placeholder="留空则使用内置路网兜底" />
+              </div>
+              <div>
+                <span class="lbl">兼容快捷单通道 Webhook（可选）</span>
+                <input type="text" id="hookInput" placeholder="可直接使用上方多平台机器人账号替代" />
+              </div>
+            </div>
+            <div class="log-table" id="mcpLogTable" style="border:1px solid var(--line);border-radius:8px;max-height:160px;"></div>
           </div>
         </div>
       </div>
@@ -871,13 +976,176 @@ async function doPost(path, payload, label="操作") {
 
 function updatePhoneBridge(task) {
   if (!task) return;
-  document.getElementById("bridgeBadge").textContent = task.status === "executed" ? "已授权 · 可直达手机" : "待授权";
-  document.getElementById("bridgeDesc").textContent = `最新任务：${task.title || ""} — ${task.summary || task.confirm_speech || ""}`;
+  const del = task.receipt && task.receipt.delivery;
+  document.getElementById("bridgeBadge").textContent =
+    task.status === "executed"
+      ? (del && del.delivered ? `云端真实送达 (${del.delivered_count})` : "已授权 · 手机直达")
+      : "待授权";
+  document.getElementById("bridgeDesc").textContent =
+    `最新任务：${task.title || ""} — ${(task.receipt && task.receipt.summary) || task.summary || task.confirm_speech || ""}`;
   const msg = encodeURIComponent(task.params?.content || task.summary || "路上略堵，稍晚到。");
   document.getElementById("lnkSms").href = `sms:?body=${msg}`;
   if (task.params?.cuisine) {
     document.getElementById("lnkAmap").href = `https://uri.amap.com/search?keyword=${encodeURIComponent(task.params.cuisine)}`;
   }
+}
+
+let _mcpPresets = [];
+let _botPresets = [];
+
+function fillMcpPreset(idx) {
+  const p = _mcpPresets[idx];
+  if (!p) return;
+  document.getElementById("mcpNameIn").value = p.name;
+  document.getElementById("mcpUrlIn").placeholder = p.url_placeholder;
+  document.getElementById("mcpTokIn").placeholder = p.auth_hint || "Bearer Token（可选）";
+  const bindStr = (p.bind_intents || ["all"]).join(",");
+  const sel = document.getElementById("mcpBindSel");
+  for (const opt of sel.options) {
+    if (opt.value === bindStr) sel.value = bindStr;
+  }
+  toast(`已套用「${p.name}」模板，请粘贴真实 URL 后点接入`);
+}
+
+function onBotPlatChange() {
+  const plat = document.getElementById("botPlatSel").value;
+  const p = _botPresets.find(x => x.platform === plat);
+  if (!p) return;
+  document.getElementById("botUrlIn").placeholder = p.url_placeholder;
+  document.getElementById("botSecretLbl").textContent = p.secret_label || "加签 Secret / Bearer Token（可选）";
+  document.getElementById("botExtraLbl").textContent = p.extra_label || "扩展参数（可选）";
+}
+
+async function addMcpServer() {
+  const name = document.getElementById("mcpNameIn").value.trim();
+  const url = document.getElementById("mcpUrlIn").value.trim();
+  const auth_token = document.getElementById("mcpTokIn").value.trim();
+  const bind_intents = document.getElementById("mcpBindSel").value;
+  if (!url) { toast("请填写标准 MCP HTTP URL", true); return; }
+  toast("正在与 MCP Server 握手并发现工具...");
+  const res = await doPost("/api/v1/mcp/servers", {name, url, auth_token, bind_intents, auto_discover: true}, "接入MCP");
+  if (res && res.ok) {
+    document.getElementById("mcpNameIn").value = "";
+    document.getElementById("mcpUrlIn").value = "";
+    document.getElementById("mcpTokIn").value = "";
+    loadMcpHub();
+  }
+}
+
+async function testMcpServer(id) {
+  toast("正在执行 initialize + tools/list...");
+  await doPost("/api/v1/mcp/servers/test", {id}, "MCP发现");
+  loadMcpHub();
+}
+
+async function delMcpServer(id) {
+  await doPost("/api/v1/mcp/servers/delete", {id}, "删除MCP");
+  loadMcpHub();
+}
+
+async function invokeMcpToolPrompt(serverId, serverName, toolName) {
+  const raw = prompt(`调用 ${serverName} :: ${toolName}\n请输入 JSON 参数（留空为 {}）：`, "{}");
+  if (raw === null) return;
+  let args = {};
+  try { args = raw.trim() ? JSON.parse(raw) : {}; } catch (e) { toast("JSON 格式有误", true); return; }
+  const res = await doPost("/api/v1/mcp/call", {server_id: serverId, tool_name: toolName, arguments: args, direct: true}, `MCP:${toolName}`);
+  if (res && res.ok) {
+    alert(`MCP 返回 (${res.latency_ms}ms):\n\n${res.text || JSON.stringify(res.raw, null, 2)}`);
+  }
+  loadMcpHub();
+}
+
+async function addRobotChannel() {
+  const platform = document.getElementById("botPlatSel").value;
+  const name = document.getElementById("botNameIn").value.trim();
+  const url = document.getElementById("botUrlIn").value.trim();
+  const secret = document.getElementById("botSecretIn").value.trim();
+  const extra = document.getElementById("botExtraIn").value.trim();
+  const tags = document.getElementById("botTagSel").value;
+  if (!url) { toast("请填写 Webhook URL 或 Token", true); return; }
+  const res = await doPost("/api/v1/mcp/channels", {platform, name, url, secret, extra, tags}, "添加机器人");
+  if (res && res.ok) {
+    document.getElementById("botNameIn").value = "";
+    document.getElementById("botUrlIn").value = "";
+    document.getElementById("botSecretIn").value = "";
+    document.getElementById("botExtraIn").value = "";
+    loadMcpHub();
+  }
+}
+
+async function testRobotChannel(id) {
+  toast("正在发送真实测试消息...");
+  await doPost("/api/v1/mcp/channels/test", {id}, "机器人实测");
+  loadMcpHub();
+}
+
+async function delRobotChannel(id) {
+  await doPost("/api/v1/mcp/channels/delete", {id}, "删除机器人");
+  loadMcpHub();
+}
+
+async function loadMcpHub() {
+  try {
+    const h = await (await fetch("/api/v1/mcp/state")).json();
+    if (!h || !h.ok) return;
+    _mcpPresets = h.mcp_presets || [];
+    _botPresets = h.channel_presets || [];
+
+    const pWrap = document.getElementById("mcpPresetBtns");
+    if (pWrap && !pWrap.dataset.inited) {
+      pWrap.dataset.inited = "1";
+      pWrap.innerHTML = _mcpPresets.map((p, i) =>
+        `<button class="sm ghost" onclick="fillMcpPreset(${i})">+ ${p.name}</button>`
+      ).join("");
+    }
+
+    document.getElementById("mcpCountBadge").textContent = `${h.enabled_mcp_count || 0} 服务 · ${h.total_discovered_tools || 0} 工具`;
+    document.getElementById("botCountBadge").textContent = `${h.enabled_channel_count || 0} 个账号`;
+
+    const sList = document.getElementById("mcpServerList");
+    const servers = h.mcp_servers || [];
+    sList.innerHTML = servers.length ? servers.map(s => `
+      <div class="bridge-box">
+        <div class="bridge-title">
+          <span>${s.name} <span class="mono" style="font-size:11px;color:${s.last_status==='online'?'var(--ok)':'var(--text-3)'};">[${s.last_status} · ${s.tools_count} 工具]</span></span>
+          <div class="row">
+            <button class="sm ghost" onclick="testMcpServer('${s.id}')">握手发现</button>
+            <button class="sm danger" onclick="delMcpServer('${s.id}')">删除</button>
+          </div>
+        </div>
+        <div class="mono" style="font-size:11.5px;color:var(--text-3);word-break:break-all;">${s.url}${s.has_token ? ' · Token:' + s.token_masked : ''}</div>
+        ${s.last_error ? `<div style="font-size:12px;color:var(--danger);">${s.last_error}</div>` : ''}
+        <div class="wrap">
+          ${(s.tools || []).map(t => `<button class="sm" title="${(t.description||'').replace(/"/g,'')}" onclick="invokeMcpToolPrompt('${s.id}','${s.name.replace(/'/g,'')}','${t.name}')">▶ ${t.name}</button>`).join("") || '<span style="font-size:12px;color:var(--text-3);">点击「握手发现」动态拉取该 MCP Server 全部可用工具</span>'}
+        </div>
+      </div>
+    `).join("") : '<div style="font-size:12.5px;color:var(--text-3);">尚未接入云端 MCP Server —— 选一个上方模板填入 URL 即可自动发现工具。</div>';
+
+    const cList = document.getElementById("botChannelList");
+    const chans = h.robot_channels || [];
+    cList.innerHTML = chans.length ? chans.map(c => `
+      <div class="bridge-box" style="padding:10px 12px;">
+        <div class="bridge-title">
+          <span>${c.name} <span class="mono" style="font-size:11px;color:var(--text-3);">[${c.platform} · 标签:${(c.tags||[]).join(',')}]</span></span>
+          <div class="row">
+            <button class="sm ok" onclick="testRobotChannel('${c.id}')">发实测消息</button>
+            <button class="sm danger" onclick="delRobotChannel('${c.id}')">删除</button>
+          </div>
+        </div>
+        <div class="mono" style="font-size:11.5px;color:var(--text-3);word-break:break-all;">${c.url_preview || c.url}${c.last_error ? ' · 错误:' + c.last_error : ''}</div>
+      </div>
+    `).join("") : '<div style="font-size:12.5px;color:var(--text-3);">尚未配置机器人账号 —— 支持同时添加飞书、企微、Server酱微信、Bark、Home Assistant 等多个通道。</div>';
+
+    const logEl = document.getElementById("mcpLogTable");
+    const ex = h.execution_logs || [];
+    logEl.innerHTML = ex.length ? ex.map(x => `
+      <div class="log-tr">
+        <span class="log-t">${x.time_str}</span>
+        <span class="log-tag" style="color:${x.ok?'var(--ok)':'var(--danger)'};">${x.kind}</span>
+        <span class="log-msg">${x.target} (${x.latency_ms}ms) — ${x.detail}</span>
+      </div>
+    `).join("") : '<div class="log-tr"><span class="log-t">--:--:--</span><span class="log-tag">CLOUD</span><span class="log-msg">暂无云端 MCP / 机器人真实调用记录</span></div>';
+  } catch (e) {}
 }
 
 function setSkin(skin) { doPost("/api/v1/skin", {skin, synthesize_audio:false}, "SKIN"); }
@@ -1164,6 +1432,7 @@ async function refreshState() {
 }
 
 loadSettingsOnce();
+loadMcpHub();
 refreshState();
 setInterval(refreshState, 1400);
 </script>

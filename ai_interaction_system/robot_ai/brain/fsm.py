@@ -15,6 +15,7 @@ from robot_ai.brain.fast_rules import FastRuleMatcher
 from robot_ai.brain.hazard_detector import DistantHazardDetector
 from robot_ai.brain.journal import TripJournal
 from robot_ai.brain.llm_providers import MultiProviderAIEngine
+from robot_ai.brain.mcp_hub import CloudMCPAndRobotHub
 from robot_ai.brain.muse_agent import MusePersonalAgent
 from robot_ai.brain.navigation import NavigationCollaborator
 from robot_ai.brain.persona import (
@@ -147,8 +148,9 @@ class InteractionOrchestrator:
         self.reminders = ParkingReminderManager(store_path=rem_path)
         wake_path = rem_path.parent / "wake_words.json"
         self.wake_words = WakeWordManager(store_path=wake_path)
+        self.mcp_hub = CloudMCPAndRobotHub(store_path=rem_path.parent / "mcp_channels.json")
         self.nav = NavigationCollaborator(cfg)
-        self.muse = MusePersonalAgent(cfg, nav=self.nav)
+        self.muse = MusePersonalAgent(cfg, nav=self.nav, mcp_hub=self.mcp_hub)
         self.hazard_detector = DistantHazardDetector(self.llm_engine)
 
         self._lock = threading.RLock()
@@ -1506,6 +1508,7 @@ class InteractionOrchestrator:
                 "ui_state": self.ui_frame.to_dict(),
                 "sensor": self.sensor.__dict__,
                 "muse": self.muse.get_state(),
+                "mcp_hub": self.mcp_hub.get_state(),
                 "reminders": self.reminders.get_state(),
                 "wake_words": self.wake_words.get_state(),
                 "navigation": self.nav.active_trip,

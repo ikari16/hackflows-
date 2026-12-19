@@ -245,18 +245,35 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- 快速试发一行按钮 -->
+    <!-- 快速试发一行按钮（5大现实高频车载任务） -->
     <div id="museQuickRow" class="wrap-row">
-      <button class="sm" onclick="draftMuse('帮我给家人发个消息说前方路况良好正在回家')">试发家人消息</button>
-      <button class="sm" onclick="draftMuse('帮我在目的地附近订个餐厅两人位')">试订餐厅</button>
-      <button class="sm" onclick="draftMuse('帮我点一杯热美式外卖')">试约外卖</button>
+      <button class="sm" onclick="draftMuse('帮我给家人发个消息说前方路况良好正在回家')">报平安消息</button>
+      <button class="sm" onclick="draftMuse('帮我写个待办：到公司后发项目报价')">写日程待办</button>
+      <button class="sm" onclick="draftMuse('快到家了帮我提前打开家里客厅空调')">开家里空调</button>
+      <button class="sm" onclick="draftMuse('帮我在目的地附近订个餐厅两人位')">订附近餐厅</button>
     </div>
 
+    <div class="sub mono" id="cloudCountRow">已连云端通道：0 MCP · 0 机器人账号（可在专业控制台 /debug 管理全部工具）</div>
+
     <details style="margin-top:2px;">
-      <summary style="font-size:12px;color:var(--text-3);cursor:pointer;">配置后台推送 Webhook（锁屏也能收提醒：Bark / 飞书 / 企微）</summary>
-      <div class="row" style="margin-top:8px;">
-        <input type="text" id="hookUrl" placeholder="粘贴 Bark / 飞书 / 企微 Webhook URL" />
-        <button class="sm primary" onclick="saveHook()">保存</button>
+      <summary style="font-size:12px;color:var(--text-3);cursor:pointer;">快速添加机器人账号（飞书 / 企微 / Server酱微信 / Bark / 车家互联）</summary>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+        <div class="g2">
+          <select id="appBotPlat" style="min-height:38px;border-radius:9px;border:1px solid var(--line-hi);background:var(--bg);color:var(--text);padding:0 10px;font-size:12.5px;">
+            <option value="feishu">飞书群机器人</option>
+            <option value="wecom">企业微信机器人</option>
+            <option value="serverchan">Server酱(直推微信)</option>
+            <option value="bark">Bark(iPhone弹窗)</option>
+            <option value="dingtalk">钉钉群机器人</option>
+            <option value="home_assistant">Home Assistant</option>
+            <option value="generic">通用 Webhook</option>
+          </select>
+          <input type="text" id="appBotName" placeholder="备注名，如：家庭群" />
+        </div>
+        <div class="row">
+          <input type="text" id="hookUrl" placeholder="粘贴机器人 Webhook URL 或 SendKey" />
+          <button class="sm primary" onclick="saveHook()">接入</button>
+        </div>
       </div>
     </details>
   </section>
@@ -432,7 +449,14 @@ function addRem() {
 
 async function saveHook() {
   const url = document.getElementById("hookUrl").value.trim();
-  await postApi("/api/v1/settings", {muse_agent: {webhook_url: url}}, "推送 Webhook 已保存");
+  if (!url) return;
+  const platform = document.getElementById("appBotPlat").value;
+  const name = document.getElementById("appBotName").value.trim() || `${platform} 机器人`;
+  const res = await postApi("/api/v1/mcp/channels", {platform, name, url, tags: "all"}, `已接入 ${name}`);
+  if (res && res.ok) {
+    document.getElementById("hookUrl").value = "";
+    document.getElementById("appBotName").value = "";
+  }
 }
 
 async function copyMuseMsg() {
@@ -452,9 +476,12 @@ function renderMuse(muse) {
   const execBox = document.getElementById("museExecBox");
 
   const pending = muse && muse.pending_task;
-  const latestExec = (muse && muse.history && muse.history.length)
-    ? muse.history.find(x => x.status === "executed")
-    : null;
+  const hist = (muse && (muse.completed_tasks || muse.history)) || [];
+  const latestExec = hist.length ? hist.find(x => x.status === "executed") : null;
+  const ccEl = document.getElementById("cloudCountRow");
+  if (ccEl && muse) {
+    ccEl.textContent = `已连云端通道：${muse.mcp_connected_count || 0} MCP (${muse.mcp_tools_count || 0} 工具) · ${muse.robot_channels_count || 0} 机器人账号`;
+  }
 
   if (pending) {
     card.className = "card alert-amber";

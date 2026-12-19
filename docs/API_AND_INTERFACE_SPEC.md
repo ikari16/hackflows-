@@ -66,9 +66,15 @@
 | `GET /api/v1/camera/preview` | — | 即时调用后置真镜头抓拍一帧 `image/jpeg` 前视画面 |
 | `GET /api/v1/modes`、`POST /api/v1/mode` | `{"mode":"highway_guard"}` | 查询/切换 4 大一键驾驶场景模式：`highway_guard`（长途护航）/ `traffic_relax`（堵车解压）/ `demo_booth`（展厅演示）/ `night_care`（夜间护眼） |
 | `POST /api/v1/hazard/clear` | `{}` | 手动解除当前最高优先级路障警报锁定 |
-| `GET /api/v1/muse` | — | 获取当前驾驶负荷（`low`/`high`）、待授权任务与历史执行记录 |
-| `POST /api/v1/muse/approve` | `{"method":"screen_tap","synthesize_audio":false}` | 授权执行当前待确认的 Muse 任务（同步触发 Webhook 推送并将订座/取餐码并入下车清单） |
+| `GET /api/v1/muse` | — | 获取当前驾驶负荷（`low`/`high`）、已连云端 MCP/机器人数量、待授权任务与历史执行记录 |
+| `POST /api/v1/muse/approve` | `{"method":"screen_tap","synthesize_audio":false}` | 授权执行当前待确认的 Muse 任务（同步触发匹配的云端 MCP `tools/call` + 多平台机器人账号真实推送，并将订座/待办/取餐码并入下车清单） |
 | `POST /api/v1/muse/cancel` | `{"synthesize_audio":false}` | 取消当前待确认 Muse 任务 |
+| `GET /api/v1/mcp/state` | — | 获取已接入的所有云端 MCP Server（含动态发现的 `tools` 列表）、多平台机器人账号（脱敏）、生态一键模板与最近云端执行日志 |
+| `POST /api/v1/mcp/servers` | `{"name":"高德 MCP","url":"https://mcp.amap.com/mcp?key=...","auto_discover":true}` | 新增/更新标准 Streamable HTTP MCP Server（支持 JSON 与 SSE 响应），并自动执行 `initialize` + `tools/list` 发现工具 |
+| `POST /api/v1/mcp/servers/test`、`.../delete` | `{"id":"mcp_xxx"}` | 重新握手发现工具或删除指定 MCP Server |
+| `POST /api/v1/mcp/call` | `{"server_id":"mcp_xxx","tool_name":"...","arguments":{},"direct":true}` | 直接调用任意已发现的云端 MCP 工具（`direct=false` 时进入驾驶负荷门控待挥手授权队列） |
+| `POST /api/v1/mcp/channels` | `{"platform":"feishu","name":"家庭群","url":"https://...","secret":"","tags":"family"}` | 新增/更新多平台真实机器人账号（支持 `feishu`/`wecom`/`dingtalk`/`serverchan`/`pushplus`/`bark`/`telegram`/`discord`/`slack`/`home_assistant`/`generic`） |
+| `POST /api/v1/mcp/channels/test`、`.../delete` | `{"id":"bot_xxx"}` | 向指定机器人账号立即发送真实连通性测试消息或删除账号 |
 | `GET /api/v1/reminders` | — | 获取默认常带物品、本次临时物品、驻车待办与播报风格 |
 | `POST /api/v1/reminders` | `{"action":"add_temp","name":"合同","location":"后备箱"}` | 支持 `update_permanent` / `add_temp` / `add_todo` / `toggle_todo` / `delete` |
 | `POST /api/v1/parking/engine_off` | `{"trigger":"acc_drop","synthesize_audio":false}` | 触发熄火下车防遗忘播报并清空一次性临时项 |

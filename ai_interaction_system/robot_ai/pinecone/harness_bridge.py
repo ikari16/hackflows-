@@ -122,20 +122,28 @@ def build_o5_custom_http_tools(base_url: str = "http://127.0.0.1:8080") -> List[
         },
         {
             "name": "muse_personal_task",
-            "description": "类 Muse 个人生活代理：帮车主起草发送消息(send_message)、联动导航ETA订餐厅(book_restaurant)或预约外卖(order_delivery)。内置驾驶负荷门控保护。",
+            "description": "类 Muse 云端 MCP 与机器人账号行动代理：帮车主起草发送消息(send_message)、随口写云端日程待办(create_todo_or_event)、车家互联控家里空调灯光(smart_home_action)、联动ETA订餐厅(book_restaurant)、预约咖啡外卖(order_delivery)或调用已接入的云端 MCP 工具(mcp_direct_call)。内置驾驶负荷门控保护。",
             "url": f"{prefix}/muse_personal_task",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "tool": {
                         "type": "string",
-                        "enum": ["send_message", "book_restaurant", "order_delivery"],
+                        "enum": [
+                            "send_message",
+                            "create_todo_or_event",
+                            "smart_home_action",
+                            "book_restaurant",
+                            "order_delivery",
+                            "mcp_direct_call",
+                        ],
                     },
                     "recipient": {"type": "string", "description": "发消息时的收件人称呼"},
-                    "content": {"type": "string", "description": "发消息的内容"},
+                    "content": {"type": "string", "description": "消息、日程待办或 MCP 指令内容"},
+                    "device": {"type": "string", "description": "车家互联设备名，如客厅空调/客厅灯"},
                     "cuisine": {"type": "string", "description": "订餐厅时的菜系或店型"},
                     "party_size": {"type": "string", "description": "用餐人数，如 2位"},
-                    "item": {"type": "string", "description": "外卖菜品或饮品名称"},
+                    "item": {"type": "string", "description": "外卖或顺路自提饮品名称"},
                 },
                 "required": ["tool"],
             },
@@ -245,13 +253,21 @@ def handle_o5_tool_call(
     if tool_name == "muse_personal_task":
         tool = str(args.get("tool", "send_message"))
         if tool == "send_message":
-            rec = str(args.get("recipient", "联系人"))
+            rec = str(args.get("recipient", "家人"))
             content = str(args.get("content", "路上略堵，稍晚一点到，放心。"))
             query = f"帮我给{rec}发个消息说{content}"
+        elif tool == "create_todo_or_event":
+            content = str(args.get("content", "到达后处理待办事项"))
+            query = f"帮我写个待办：{content}"
+        elif tool == "smart_home_action":
+            dev = str(args.get("device", "客厅空调"))
+            query = f"快到家了帮我打开家里{dev}"
         elif tool == "book_restaurant":
             cuisine = str(args.get("cuisine", "特色菜"))
             party = str(args.get("party_size", "2位"))
             query = f"帮我在目的地附近订个{cuisine}餐厅{party}"
+        elif tool == "mcp_direct_call":
+            query = str(args.get("content", "")).strip() or "查询云端 MCP 工具"
         else:
             item = str(args.get("item", "热美式"))
             query = f"帮我点一份{item}外卖"

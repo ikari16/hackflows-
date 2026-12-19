@@ -143,6 +143,9 @@ class GX10BrainServer:
                 if path == "/api/v1/muse":
                     self._send_json({"ok": True, **orch.muse.get_state()})
                     return
+                if path == "/api/v1/mcp/state":
+                    self._send_json(orch.mcp_hub.get_state())
+                    return
                 if path == "/api/v1/harness/tools":
                     self._send_json({"ok": True, "http": build_o5_custom_http_tools()})
                     return
@@ -296,6 +299,47 @@ class GX10BrainServer:
 
                 if path == "/api/v1/muse/cancel":
                     self._send_json(orch.cancel_muse_task(synthesize_audio=synth))
+                    return
+
+                if path == "/api/v1/mcp/servers":
+                    self._send_json(orch.mcp_hub.upsert_mcp_server(body))
+                    return
+
+                if path == "/api/v1/mcp/servers/delete":
+                    self._send_json(orch.mcp_hub.delete_mcp_server(str(body.get("id", ""))))
+                    return
+
+                if path == "/api/v1/mcp/servers/test":
+                    self._send_json(orch.mcp_hub.test_and_discover_mcp(str(body.get("id", ""))))
+                    return
+
+                if path == "/api/v1/mcp/call":
+                    sid = str(body.get("server_id", ""))
+                    tname = str(body.get("tool_name", ""))
+                    targs = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
+                    if bool(body.get("direct", True)):
+                        self._send_json(orch.mcp_hub.call_mcp_tool(sid, tname, targs))
+                    else:
+                        draft = orch.muse.draft_direct_mcp_task(
+                            server_id=sid,
+                            tool_name=tname,
+                            arguments=targs,
+                            title=str(body.get("title", "")),
+                            server_name=str(body.get("server_name", "")),
+                        )
+                        self._send_json({"ok": True, "muse_task": draft, "ui_state": orch.ui_frame.to_dict()})
+                    return
+
+                if path == "/api/v1/mcp/channels":
+                    self._send_json(orch.mcp_hub.upsert_robot_channel(body))
+                    return
+
+                if path == "/api/v1/mcp/channels/delete":
+                    self._send_json(orch.mcp_hub.delete_robot_channel(str(body.get("id", ""))))
+                    return
+
+                if path == "/api/v1/mcp/channels/test":
+                    self._send_json(orch.mcp_hub.test_robot_channel(str(body.get("id", ""))))
                     return
 
                 if path == "/api/v1/nav/route":

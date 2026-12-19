@@ -476,6 +476,252 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
             self.assertIn("realCameraScan", app_html)
             self.assertIn("appSmsLink", app_html)
 
+    def test_cloud_mcp_streamable_http_and_multi_platform_robot_hub(self) -> None:
+        """真实协议端到端验证：标准 MCP Streamable HTTP (JSON+SSE)、工具动态发现、飞书加签/HA 机器人账号与任意 App 泛化调用."""
+        import base64
+        import hashlib
+        import hmac
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        received_mcp_calls = []
+        received_bot_hits = []
+
+        class MockCloudHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b""
+                if self.path == "/mcp":
+                    body = json.loads(raw.decode("utf-8"))
+                    method = body.get("method", "")
+                    req_id = body.get("id")
+                    if method == "initialize":
+                        resp = {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "protocolVersion": "2025-03-26",
+                                "serverInfo": {"name": "StarCone-Mock-MCP", "version": "1.0"},
+                                "capabilities": {"tools": {}},
+                            },
+                        }
+                        out = json.dumps(resp).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Mcp-Session-Id", "sess-starcone-001")
+                        self.send_header("Content-Length", str(len(out)))
+                        self.end_headers()
+                        self.wfile.write(out)
+                        return
+                    if method == "notifications/initialized":
+                        self.send_response(202)
+                        self.end_headers()
+                        return
+                    if method == "tools/list":
+                        resp = {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "tools": [
+                                    {
+                                        "name": "create_calendar_todo",
+                                        "description": "Create real calendar todo or schedule event",
+                                        "inputSchema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "title": {"type": "string"},
+                                                "content": {"type": "string"},
+                                            },
+                                        },
+                                    },
+                                    {
+                                        "name": "control_home_climate",
+                                        "description": "Control smart home AC climate device",
+                                        "inputSchema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "device": {"type": "string"},
+                                                "action": {"type": "string"},
+                                            },
+                                        },
+                                    },
+                                    {
+                                        "name": "search_github_issues",
+                                        "description": "Search GitHub repository issues for any app",
+                                        "inputSchema": {
+                                            "type": "object",
+                                            "properties": {"query": {"type": "string"}},
+                                        },
+                                    },
+                                ]
+                            },
+                        }
+                        out = json.dumps(resp).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(out)))
+                        self.end_headers()
+                        self.wfile.write(out)
+                        return
+                    if method == "tools/call":
+                        params = body.get("params") or {}
+                        received_mcp_calls.append(
+                            {
+                                "auth": self.headers.get("Authorization", ""),
+                                "session": self.headers.get("Mcp-Session-Id", ""),
+                                "name": params.get("name"),
+                                "arguments": params.get("arguments"),
+                            }
+                        )
+                        # 使用真实 SSE text/event-stream 格式返回，检验 SSE 解析能力
+                        rpc_res = {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": f"OK:{params.get('name')}:{json.dumps(params.get('arguments'), ensure_ascii=False)}",
+                                    }
+                                ]
+                            },
+                        }
+                        sse = f"event: message\ndata: {json.dumps(rpc_res, ensure_ascii=False)}\n\n".encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Content-Length", str(len(sse)))
+                        self.end_headers()
+                        self.wfile.write(sse)
+                        return
+
+                # 机器人 Webhook 接收端（飞书 / Home Assistant / 通用）
+                received_bot_hits.append(
+                    {
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization", ""),
+                        "body": json.loads(raw.decode("utf-8")) if raw else {},
+                    }
+                )
+                out = b'{"code":0,"msg":"ok"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        mock_srv = HTTPServer(("127.0.0.1", 0), MockCloudHandler)
+        mock_port = mock_srv.server_address[1]
+        mock_thread = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+        mock_thread.start()
+
+        try:
+            # 1. 接入标准 MCP Server 并自动握手发现 3 个真实工具
+            add_mcp = self._ui_post_json(
+                "/api/v1/mcp/servers",
+                {
+                    "name": "云端全能生态 MCP",
+                    "url": f"http://127.0.0.1:{mock_port}/mcp",
+                    "auth_token": "tok_test_secret_999",
+                    "bind_intents": "all",
+                    "auto_discover": True,
+                },
+            )
+            self.assertTrue(add_mcp["ok"])
+            self.assertTrue(add_mcp["discovery"]["ok"])
+            self.assertEqual(add_mcp["discovery"]["tools_count"], 3)
+            self.assertNotIn("tok_test_secret_999", json.dumps(add_mcp["server"]))
+
+            # 2. 接入飞书（带 HMAC 加签）与 Home Assistant 车家互联账号，并做实测推送
+            feishu_secret = "feishu_hmac_sec_42"
+            add_feishu = self._ui_post_json(
+                "/api/v1/mcp/channels",
+                {
+                    "platform": "feishu",
+                    "name": "工作与家庭飞书群",
+                    "url": f"http://127.0.0.1:{mock_port}/feishu",
+                    "secret": feishu_secret,
+                    "tags": "work,family",
+                },
+            )
+            self.assertTrue(add_feishu["ok"])
+            test_fs = self._ui_post_json(
+                "/api/v1/mcp/channels/test",
+                {"id": add_feishu["channel"]["id"]},
+            )
+            self.assertTrue(test_fs["ok"])
+            fs_hit = received_bot_hits[-1]
+            self.assertEqual(fs_hit["path"], "/feishu")
+            # 校验飞书 HMAC-SHA256 签名算法完全合规
+            ts = fs_hit["body"]["timestamp"]
+            expected_sign = base64.b64encode(
+                hmac.new(f"{ts}\n{feishu_secret}".encode("utf-8"), b"", digestmod=hashlib.sha256).digest()
+            ).decode("utf-8")
+            self.assertEqual(fs_hit["body"]["sign"], expected_sign)
+
+            add_ha = self._ui_post_json(
+                "/api/v1/mcp/channels",
+                {
+                    "platform": "home_assistant",
+                    "name": "客厅智能家居",
+                    "url": f"http://127.0.0.1:{mock_port}/ha",
+                    "secret": "ha_token_abc",
+                    "tags": "home",
+                },
+            )
+            self.assertTrue(add_ha["ok"])
+
+            # 3. 车家互联：「快到家了提前打开家里客厅空调」-> 授权后同时触发 MCP SSE 与 HA Webhook
+            self._ui_post_json(
+                "/api/v1/interact/text",
+                {"text": "快到家了帮我提前打开家里客厅空调", "synthesize_audio": False},
+            )
+            home_exec = self._ui_post_json(
+                "/api/v1/muse/approve",
+                {"method": "wave_gesture", "synthesize_audio": False},
+            )
+            self.assertTrue(home_exec["ok"])
+            self.assertEqual(received_mcp_calls[-1]["name"], "control_home_climate")
+            self.assertEqual(received_mcp_calls[-1]["session"], "sess-starcone-001")
+            self.assertEqual(received_mcp_calls[-1]["auth"], "Bearer tok_test_secret_999")
+            self.assertEqual(received_bot_hits[-1]["path"], "/ha")
+            self.assertEqual(received_bot_hits[-1]["auth"], "Bearer ha_token_abc")
+
+            # 4. 随口写日程待办 -> 授权后真实触发 create_calendar_todo MCP + 飞书群推送
+            self._ui_post_json(
+                "/api/v1/interact/text",
+                {"text": "帮我写个待办：明天上午9点给客户发项目报价", "synthesize_audio": False},
+            )
+            todo_exec = self._ui_post_json(
+                "/api/v1/muse/approve",
+                {"method": "screen_tap", "synthesize_audio": False},
+            )
+            self.assertTrue(todo_exec["ok"])
+            self.assertEqual(received_mcp_calls[-1]["name"], "create_calendar_todo")
+            self.assertEqual(received_bot_hits[-1]["path"], "/feishu")
+
+            # 5. 万能泛化能力：说出未硬编码的任意外部 MCP 工具名 search_github_issues -> 自动匹配并经门控执行
+            self._ui_post_json(
+                "/api/v1/interact/text",
+                {"text": "帮我用 search_github_issues 查一下最新 issue", "synthesize_audio": False},
+            )
+            any_exec = self._ui_post_json(
+                "/api/v1/muse/approve",
+                {"method": "wave_gesture", "synthesize_audio": False},
+            )
+            self.assertTrue(any_exec["ok"])
+            self.assertEqual(received_mcp_calls[-1]["name"], "search_github_issues")
+
+            # 清理测试写入的临时 mcp_channels.json 状态
+            self._ui_post_json("/api/v1/mcp/servers/delete", {"id": add_mcp["server"]["id"]})
+            self._ui_post_json("/api/v1/mcp/channels/delete", {"id": add_feishu["channel"]["id"]})
+            self._ui_post_json("/api/v1/mcp/channels/delete", {"id": add_ha["channel"]["id"]})
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -12,9 +12,11 @@ venv/
 config/runtime_profile.json
 config/reminders.json
 config/wake_words.json
+config/mcp_channels.json
 **/runtime_profile.json
 **/reminders.json
 **/wake_words.json
+**/mcp_channels.json
 
 # 模型权重、抓拍缓存与音频缓存
 models/
