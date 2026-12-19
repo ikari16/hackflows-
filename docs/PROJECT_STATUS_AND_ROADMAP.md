@@ -1,0 +1,88 @@
+# StarCone 星果 · 项目现状全盘梳理与下一步落地路线图
+
+> **更新日期**：2026-12-19 | **维护人**：`ik76`（成员4 · AI 交互与端云协同）
+> **文档目标**：把到目前为止做过的所有代码、实机验证结果、尚未真正落地的差距、以及接下来按优先级一步步怎么推进，彻底理清楚，告别开发节奏混乱。
+
+---
+
+## 一、 截至目前 `ik76` 已完成的所有核心产出清单
+
+### 1. 车端 AI 大脑与多模块业务引擎（`ai_interaction_system/robot_ai/brain/`）
+- [fsm.py](../ai_interaction_system/robot_ai/brain/fsm.py)：全局状态机与单调时钟（`time.monotonic()` 防板端 NTP 跳变误休眠），完整串联四皮肤、持久敲木鱼、长途防困、路障最高优先级锁定、隐式下车物品抽词、Muse 驾驶负荷门控、导航与手账。
+- [server.py](../ai_interaction_system/robot_ai/brain/server.py)：零第三方依赖多线程 HTTP 网关（`:8080`），提供 24+ 个 REST 接口、8 个 O5 自定义工具回调、`/v1/chat/completions` 多模型商透明代理及松果 ALSA 硬件音量实时接口。
+- [llm_providers.py](../ai_interaction_system/robot_ai/brain/llm_providers.py)：多模型商热切换路由（默认松果 MAP `https://api.modelbest.cn/v1` + `MiniCPM5-2B` / `MiniCPM-V-4.7-35B-A3B` 优先，支持华硕 GX10、通义千问、DeepSeek、豆包、智谱、自定义 OpenAI API 及纯离线兜底）。
+- [hazard_detector.py](../ai_interaction_system/robot_ai/brain/hazard_detector.py)：远距非标路障检测器（道路远景 ROI 裁剪 + VLM 提示词 + 滑坡/倒树/落石/深积水/施工/动物 6 类预警）。
+- [muse_agent.py](../ai_interaction_system/robot_ai/brain/muse_agent.py)：类 Muse 个人助理（发消息 / 订餐厅 / 点外卖）+ `MPU6050` 驾驶负荷实时门控（高负荷自动暂缓，平稳后提示挥手授权）+ 飞书/企微/钉钉/Bark Webhook 发送器。
+- [navigation.py](../ai_interaction_system/robot_ai/brain/navigation.py)：高德地图 Web API 驾车路线 ETA + 沿途加油站/服务区 POI 检索（无 Key 时自动降级内置路网估算）。
+- [reminders.py](../ai_interaction_system/robot_ai/brain/reminders.py)：下车防遗忘物品清单（固定常带项可编辑 + 对话隐式抽词自动记录后备箱/后排临时物品 + 驻车待办 + 订餐取餐码，熄火一次性播报并清临时项）。
+- [journal.py](../ai_interaction_system/robot_ai/brain/journal.py)：行车事件流水、驾驶平稳度评分、后置抓拍留档与 GX10 复盘摘要。
+
+### 2. 松果 CAM 真机运行链路（已实测稳定运行于 `192.168.43.23`）
+- **OTA 升级与 MAP 绑定**：松果 `modelbest-suite` 已升级至 `1.1.12`（官方 `o5-harness-rs`）并完成扫码绑定。
+- **板端 NPU 离线自定义唤醒词（核心突破）**：
+  - [wake_words.py](../ai_interaction_system/robot_ai/pinecone/wake_words.py)：自动加载板端 `/root/models/melotts/melotts-lexicon.txt`（20,888 个汉字），把任意用户自定义中文词实时编译成 `nn.Speech` 拼音串，默认 **「团子 / 小团子 / 你好团子」**。
+  - [starcone_kws_worker.py](../ai_interaction_system/scripts/starcone_kws_worker.py)：使用 7.2MB 轻量 NPU 模型 `am_3332_192_int8.mud` 离线监听唤醒词（仅占 ~38MB 内存，旁人闲聊 0 误触发、0 云端消耗）。
+  - [starcone_voice_manager.py](../ai_interaction_system/scripts/starcone_voice_manager.py)：单进程独占管理麦克风生命周期（NPU 唤醒词命中 → 叮咚提示音 → 释放 `hw:0,0` → 拉起 `o5-harness-rs --headless --mode audio` 实时对话 → 说话自动续期 → 超时/手动结束 → 休眠音 → 无缝回 NPU 待机）。
+- **2.4 寸物理屏极简主界面 + 二级控制台**：
+  - [pineacam_face_display.py](../ai_interaction_system/scripts/pineacam_face_display.py)：加载原生思源黑体中文；一级主屏为纯黑 OLED 画布 + 中央大表情 + 左上呼吸状态点 + 右上唯一 `控制` 入口 + 底部两行极简数据 HUD；二级窗口提供哑光黑曜石 3 页签控制（语音音量 / 车载功能 / 形象系统）。
+- **O5 Harness 8 工具桥接与配置生成**：
+  - [harness_bridge.py](../ai_interaction_system/robot_ai/pinecone/harness_bridge.py) & [setup_pineacam_o5.py](../ai_interaction_system/scripts/setup_pineacam_o5.py)：注入 8 个车载自定义工具 + 播报防自打断门控（`micGateWhilePlaying` / `residualEchoGuard` / `nearAgc: false`）。
+
+### 3. 多端 Web 控制台与成员5视觉交付集成
+- [debug_hub_html.py](../ai_interaction_system/robot_ai/pinecone/debug_hub_html.py)（`/debug`）：哑光工业风集成控制台（电脑左侧栏 + 手机底部 5 标签），集成实机画面监视器、实时硬件音量滑条、自定义唤醒词热重载、Muse 手机真机执行桥、车载场景演练与结构化事件日志。
+- [ui_server.py](../ai_interaction_system/robot_ai/pinecone/ui_server.py)：同源反代 6 页 Web UI（`/debug`、`/tuanzi`、`/face`、`/settings`、`/director`、`/journal`）及 `/assets/skins/*` 静态资源。
+- **成员5四皮肤交付包集成**：46 张 `240×320` PNG 精灵图 + `tuanzi_face.html`（已注入 350ms 实时状态同步脚本）。
+
+### 4. ESP32-S3 协议、GX10 微调模板与自动化测试
+- [schemas.py](../ai_interaction_system/robot_ai/protocol/schemas.py) & [esp32s3_protocol_demo.ino](../ai_interaction_system/firmware_reference/esp32s3_protocol_demo.ino)：V2 无云台 JSON Lines 协议（含 `face_cmd` 7 态、`skin`、`light`、`buzzer`、`telemetry`、`event`）。
+- [training/](../ai_interaction_system/training/README.md)：华硕 GX10 远距路障 `MiniCPM-V` LoRA 微调数据脚本与样例。
+- [test_end_to_end.py](../ai_interaction_system/tests/test_end_to_end.py)：10 项全链路单元与端到端自动化测试（`10/10 OK`，约 2 秒完成）。
+
+---
+
+## 二、 诚实的“未完全落地”差距清单（为什么觉得乱？）
+
+到目前为止，**框架、硬件主屏、NPU 唤醒、Web 控制台、8 工具协议全都搭齐并跑通了**，但有 **5 个具体业务环节还没有完成“真外部数据 / 真硬件闭环”**，这就是感觉项目还没彻底落地的根源：
+
+1. **导航接口尚未填写真实高德 Key**：代码已对接高德 Web API，但目前 `amap_key` 为空，跑的是内置城市路网估算兜底。
+2. **类 Muse 手机联动尚未绑定一台真手机**：后端 Webhook 和 `/debug` 里的 `sms:/高德/美团` 协议桥已经写好，但还没在团队手机上配通 **Bark / 飞书机器人 / 安卓 MacroDroid** 跑一次端到端真机弹窗演示。
+3. **远距路障预警的「真实触发机制」还没挂到待机巡检上**：
+   - 现状：为了消除旁人闲聊误触发，现在待机态走的是「NPU 唤醒词 (`starcone_kws_worker.py`) + 唤醒后 `--mode audio`」，此时后置摄像头虽然空闲，但**没有后台自动/半自动巡检线程去定时拍前路并识别滑坡/倒树**！
+   - 解决思路非常清晰：因为 NPU 待机与 `--mode audio` **完全不占用摄像头**，我们可以直接利用松果后置摄像头，增加一个可控的**「前路路障实拍巡检开关」（支持手动一键真拍识别 + 低频定时扫描，调用 MAP `MiniCPM-V-4.7-35B-A3B` 或本地轻量视觉触发）**！
+4. **语音唤醒与口语指令尚未在真实嘈杂环境下完成回归调优**：需要拿真实人声实测 5 组核心语音指令（喊「团子」→ 换灭霸 / 敲木鱼 / 记后备箱物品 / 查加油站 / Muse 发消息），确认唤醒阈值（`0.20 / 0.30 / 0.45`）和工具调用命中率。
+5. **ESP32-S3 实体硬件明天才到 + 缺少开机一键进入与普通人极简模式**：
+   - 目前重启松果后会回到原厂桌面（需要 SSH 执行脚本），需要注册为松果桌面应用图标 `/maixapp/apps/starcone_copilot/`，开机点一下直接进星果！
+   - `/debug` 目前兼顾了工程师调试与车主使用，可在顶部或独立路由提供一个面向普通车主的「极简车主视图」（只保留皮肤、音量、唤醒词、下车清单、Muse 开关）。
+
+---
+
+## 三、 下一步清晰行动路线（按 P0 → P1 → P2 逐个勾掉，绝不再同时开新坑！）
+
+### 阶段一 · 今晚（先解决 4 个核心真落地问题，预计 2~2.5 小时）
+
+- [ ] **Step 1（15 分钟）· 打通真导航 + 真手机 Muse 推送**
+  1. 在 [高德开放平台](https://lbs.amap.com/) 申请免费「Web 服务 Key」，填入 `/debug → Muse 手机联动 → 高德地图 Web Key` 保存，实测语音/文本「导航去西湖」「查附近加油站」拿到真实公里数与真实服务区名称。
+  2. 在自己手机上装 **Bark**（iOS）或拉一个 **飞书/企微群机器人**（或安卓装 **MacroDroid**），把 Webhook 填入 `/debug → Muse 手机联动`，实测一次「起草发消息 → 点松果头像授权 → 手机真响铃弹窗」。
+- [ ] **Step 2（40 分钟）· 打通「真实后置镜头远距路障预警触发机制」**
+  1. 利用 `starcone_voice_manager` 待机不占摄像头的优势，把后置镜头真实抓拍接入 `hazard_detector.py`（严格遵守松果 `cam.close()` 防 `AX_POOL` 崩溃规范）+ 配置好 MAP API Key 调用 `MiniCPM-V-4.7-35B-A3B`。
+  2. 提供 **3 种真实触发方式**：① 语音说「团子，看看前面有没有危险」主动拍前路；② 2.4 寸屏 / `/debug` 点「真镜头实拍扫描」；③ 可选开启「前路定时巡检（每 6 秒拍 1 帧分析，发现滑坡/倒树立刻拉响红黄爆闪与短语音预警）」。
+  3. 用手机找两张山体滑坡和路面倒树的照片对准松果后置镜头，跑通 **100% 真实视觉触发预警**！
+- [ ] **Step 3（25 分钟）· 实机语音唤醒与 5 大指令真声回归调优**
+  1. 实机喊 10 次「团子 / 你好团子」，查看 `/tmp/voice_manager.log` 里 NPU 实际得分，把默认 `threshold` 锁定在最舒服的甜点值。
+  2. 唤醒后实口测 5 条核心指令（换灭霸、敲木鱼、记后备箱物品、查加油站、Muse 发消息），微调 `O5_COPILOT_TASK_PROMPT` 保证一次命中。
+- [ ] **Step 4（20 分钟）· 注册松果桌面一键启动图标（脱离电脑 SSH 依赖）**
+  1. 按官方规范在 `/maixapp/apps/starcone_copilot/` 建桌面应用并刷新 `gen_app_info.py`，以后松果开机后直接在小屏桌面点「星果副驾」图标即启动，彻底摆脱命令行。
+
+### 阶段二 · 明天上午（ESP32-S3 到货即插即用，预计 1.5 小时）
+
+- [ ] **Step 5（45 分钟）· 与成员3 `北辰浅港` 串口首联**
+  1. 烧录 `firmware_reference/esp32s3_protocol_demo.ino`，USB/UART 接松果，把 `run_tuanzi_on_board.sh` 中 `--esp32 simulator` 改为 `--esp32 serial --serial-port /dev/ttyUSB0`（或实际串口）。
+  2. 逐项验收：`WS2812` 红黄路障爆闪 → `MPU6050` 倾斜进高负荷暂缓 Muse → `VL53L0X` 挥手免视授权发真消息 → 触摸摸头。
+- [ ] **Step 6（30 分钟）· 与成员2 `晴天` 整机装壳与供电稳定性测试**
+  1. 确认后置摄像头开孔无遮挡、正面麦克风孔与扬声器孔不闷声、5V 供电满载不掉压重启。
+
+### 阶段三 · 明天下午（路演排练与双保险保底，预计 1 小时）
+
+- [ ] **Step 7（30 分钟）· 30 分钟连续烤机 + 成员5 `济宁下小雨` 联排**
+  1. 与成员5用 `/debug` 手机端 + `/tuanzi` 大屏彩排完整 4 分钟「黄金四幕剧」。
+  2. 满电录制一镜到底真机演示视频作为现场网络/环境保底方案；同步确认 PPT 中的实机照片、架构图与专利亮点。

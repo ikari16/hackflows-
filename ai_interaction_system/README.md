@@ -1,62 +1,73 @@
-# 星果 (StarCone) · 经典燃油车 AI 副驾交互系统 (无云台 V2)
+# 星果 (StarCone) · AI 交互子系统开发与板端运维手册
 
-面向 **没有智能驾驶的传统燃油车** 的独立中控台 AI 副驾：基于 **松果 CAM（正面触摸屏+麦+扬声器 / 背面固定前视摄像头） + ESP32-S3（WS2812 氛围警示灯 + MPU6050 驾驶 G 值感知 + VL53L0X 上车迎宾与挥手盲操 + 触摸解压） + 可选大模型（松果内置 MiniCPM 优先 / 云端多模型商 API / 远端华硕 GX10 私有超算大脑）** 打造。
-
----
-
-## 一、 核心亮点（已升级为真车载落地形态）
-
-1. **车上不放超算，独立插电即用**：松果 CAM 单机即可运行完整车端大脑（`scripts/start_car_node.py`），直连车身内 ESP32-S3 串口，通过手机/车载热点调用大模型，油车/老车零改装贴中控台就能用。
-2. **以松果内置模型优先 + 可选模型商热切换（`/settings`）**：默认最高优先级调用 **松果内置 OpenBMB MiniCPM（`minicpm-o / minicpm-v`）**，车主也可在手机页登录账号，一键无缝切换 **华硕 GX10 私有超算大脑、通义千问、DeepSeek、豆包、智谱 GLM、自定义 OpenAI 兼容 API** 或 **隧道纯离线兜底模式**，无需重启即时生效。
-3. **无云台“重力感应大眼睛”替代物理转头**：放弃易抖动掉电的 MG90S 舵机，通过 **屏幕瞳孔视线动画 + Q 弹表情动效 + `MPU6050` 实时加速度/过弯倾斜驱动眼球惯性甩动**，配合 `WS2812` 氛围与急刹红闪灯，生命感丝滑稳定。
-4. **固定后置摄像头“看前路”弥补无智驾痛点**：松果 CAM 正面朝车内交互、背面固定后置镜头天然朝向前挡风玻璃外——语音说*“看看前面是什么 / 红绿灯 / 拍张晚霞”*或对着 `VL53L0X` **挥手盲操**，即可抓拍前方画面交由多模态 VLM 解说并存入行程手账。
-5. **华硕 GX10 私有大脑与《今日出行手账》（`/journal`）**：GX10 不放车上，作为家庭/展台私有云推理节点（车内私密对话与行车抓拍零外泄），并汇总本次急刹次数、驾驶平稳度评分与沿途旅拍照片生成图文行程复盘。
-6. **四页同源代理 Web UI（手机热点扫码零跨域）**：
-   * `/face`：松果触摸屏纯净全屏大眼睛（零调试按钮）
-   * `/settings`：车主账号登录与可选模型商 API 热切换中心
-   * `/director`：成员5 台下手机无线导演遥控台 & 传感器模拟台
-   * `/journal`：今日出行情绪与沿途旅拍手账页
+> 负责成员：`ik76`（成员4 · AI 交互与端云协同）
+> 完整全量 API 契约见 [`../docs/API_AND_INTERFACE_SPEC.md`](../docs/API_AND_INTERFACE_SPEC.md)，项目现状与待收口清单见 [`../docs/PROJECT_STATUS_AND_ROADMAP.md`](../docs/PROJECT_STATUS_AND_ROADMAP.md)。
 
 ---
 
-## 二、 快速运行与测试（开发机零依赖即开即用）
+## 一、 代码模块职责速览
 
+| 目录 / 文件 | 核心职责 |
+| :--- | :--- |
+| `robot_ai/brain/fsm.py` | 核心状态机（单调时钟、四皮肤、持久木鱼、路障高优锁、Muse 门控、下车防遗忘、导航、手账） |
+| `robot_ai/brain/server.py` | 零依赖多线程 HTTP 网关（`:8080`，含 24+ REST API、O5 工具回调、硬件音量控制、OpenAI 代理） |
+| `robot_ai/brain/llm_providers.py` | 多模型商热切换引擎（松果 MAP 优先 / GX10 / 通义 / DeepSeek / 豆包 / 智谱 / 离线兜底） |
+| `robot_ai/brain/hazard_detector.py` | 远距非标路障检测器（道路远景 ROI 裁剪 + VLM 提示词 + 6 类路障预警） |
+| `robot_ai/brain/muse_agent.py` | 类 Muse 代理（发消息 / 订餐厅 / 点外卖）+ `MPU6050` 驾驶负荷门控 + Webhook 推送器 |
+| `robot_ai/brain/navigation.py` | 高德 Web API 路线 ETA + 加油站/服务区 POI 检索（无 Key 内置兜底） |
+| `robot_ai/brain/reminders.py` | 下车防遗忘清单（常带项可编辑 + 对话隐式抽词 + 驻车待办） |
+| `robot_ai/pinecone/wake_words.py` | 自定义中文语音唤醒词管理 + 板端 20,888 汉字转 NPU 拼音编译 + 版本热更新 |
+| `robot_ai/pinecone/harness_bridge.py` | O5 Harness 8 个自定义 HTTP 工具声明与分发逻辑 + `/v1/chat/completions` 代理 |
+| `robot_ai/pinecone/debug_hub_html.py` | 哑光工业风集成控制台（`/debug` & `/console`，桌面左侧栏 + 手机底部 5 标签 + Muse 手机桥） |
+| `robot_ai/pinecone/ui_server.py` | 6 页同源反代 Web UI 服务（`:8090`）+ 成员5四皮肤静态资源 `/assets/skins/*` |
+| `scripts/pineacam_face_display.py` | 松果 2.4 寸 `640×480` 思源黑体中文极简主屏（两行数据 + 单一控制入口）与二级控制台 |
+| `scripts/starcone_kws_worker.py` | AX630C NPU 7.2MB 离线拼音唤醒词子进程（默认「团子」） |
+| `scripts/starcone_voice_manager.py` | 唤醒词 ↔ O5 实时语音单进程独占调度器 + 叮咚/休眠提示音 |
+| `scripts/setup_pineacam_o5.py` | 基于官方 `1.1.12` 模板生成 `/root/o5_config.json` |
+| `scripts/run_tuanzi_on_board.sh` | 松果 CAM 一键启动全套服务脚本 |
+| `scripts/restore_launcher.sh` | 松果 CAM 一键退回原厂桌面脚本 |
+| `scripts/deploy_to_pineacam.sh` | Mac 一键打包上传代码到松果 CAM（自动绕开 SSH 公钥探测限制） |
+
+---
+
+## 二、 常用开发与运维命令
+
+### 1. 本地测试与仿真（Mac / Windows / Linux）
 ```bash
 cd ai_interaction_system
-
-# 1. 运行全链路自动化测试（9 项单元 + 端到端集成测试）
-python3 tests/test_end_to_end.py
-
-# 2. 启动单机全链路仿真联调台
-python3 scripts/start_all_local.py
-# 打开浏览器访问:
-#   纯净副驾屏: http://127.0.0.1:8090/face
-#   账号与模型: http://127.0.0.1:8090/settings
-#   导演遥控台: http://127.0.0.1:8090/director
-#   出行手账页: http://127.0.0.1:8090/journal
+python3 tests/test_end_to_end.py        # 10/10 全链路自动化测试（约 2 秒）
+python3 scripts/start_all_local.py      # 启动本地仿真（访问 http://127.0.0.1:8090/debug）
 ```
 
----
-
-## 三、 真机部署指南
-
-### 模式 A（推荐 · 真车载独立模式）：仅松果 CAM + ESP32-S3 上车
+### 2. 松果 CAM 真机部署与启动（当前板端 Wi-Fi：`192.168.43.23`，密码 `sipeed`）
 ```bash
-# 在松果 CAM 上运行（机身内部 UART 串口直连 ESP32-S3，优先调用松果内置模型或云端 API）
-python3 scripts/start_car_node.py --esp32 serial --serial-port /dev/ttyUSB0
-# 松果 CAM 触摸屏浏览器全屏打开:
-chromium --kiosk http://127.0.0.1:8090/face
+# Mac 端同步代码到板端 /root/starcone
+bash scripts/deploy_to_pineacam.sh 192.168.43.23
+
+# 板端一键启动全部 4 个核心进程（网关 + 2.4寸屏 + 语音调度 + NPU 唤醒）
+ssh root@192.168.43.23 "bash /root/starcone/scripts/run_tuanzi_on_board.sh"
+
+# 板端一键退回松果原厂桌面（方便切 Wi-Fi 或扫码绑定）
+ssh root@192.168.43.23 "bash /root/starcone/scripts/restore_launcher.sh"
 ```
-在手机打开 `http://<松果IP>:8090/settings`，可随时切换 **松果内置模型 / 云端模型商 API / 远端华硕 GX10 私有大脑**。
 
-### 模式 B（展台/家庭私有云模式）：松果 CAM 远程接入华硕 GX10 私有超算
-1. **在华硕 GX10 超算上**启动 Ollama（`ollama run qwen2.5:14b`、`ollama pull minicpm-v`）及私有大脑网关：
-   ```bash
-   python3 scripts/start_gx10_server.py --esp32 none
-   ```
-2. **在松果 CAM 上**有两种接法：
-   * 直接运行 `start_car_node.py`，在 `/settings` 中将 `gx10_private` 的 Base URL 填为 `http://<GX10局域网IP>:11434/v1` 并设为优先大脑；
-   * 或使用轻客户端模式 `python3 scripts/start_pinecone_node.py --gx10-url http://<GX10局域网IP>:8080 --forward-serial`。
+### 3. 明天接入真实 ESP32-S3 串口
+修改 `scripts/run_tuanzi_on_board.sh` 中启动 `start_car_node.py` 的参数：
+```bash
+--esp32 serial --serial-port /dev/ttyUSB0
+```
 
-### ESP32-S3 端（对接成员3：北辰浅港）
-将 [esp32s3_protocol_demo.ino](./firmware_reference/esp32s3_protocol_demo.ino) 烧录到 ESP32-S3，按实际接线修改 `PIN_WS2812`、`PIN_TOUCH`、`PIN_I2C_SDA/SCL`，并按进度取消 `#define ENABLE_MPU6050` / `#define ENABLE_VL53L0X` 注释即可即插即用。
+### 4. 板端快速排障命令
+```bash
+# 查看 4 个核心进程是否全部在线
+ps aux | grep -iE "start_car_node|pineacam_face_display|starcone_voice_manager|starcone_kws_worker|o5-harness-rs" | grep -v grep
+
+# 查看 NPU 唤醒词实机识别得分与调度状态
+tail -n 40 /tmp/voice_manager.log
+
+# 查看 2.4 寸屏幕与触摸坐标日志
+tail -n 30 /tmp/face_display.log
+
+# 查看 O5 实时语音日志（口播回合 / 工具调用）
+grep -E "tool_call|口播回合|Ready|ERROR" /maixapp/modelbest/current/apps/map_omni_cam2/o5_harness_rs.log | tail -n 30
+```

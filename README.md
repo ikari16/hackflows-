@@ -1,73 +1,114 @@
 # StarCone 星果 · 经典燃油车 AI 行动副驾
 
-> **「给没有智能驾驶的传统燃油车，装上一位“看得清前路、替你办杂事、熄火盯你带东西”的副驾搭档。」**
+> **「给没有智能驾驶的传统燃油车，装上一位“看得清前路、叫得应、替你办杂事、熄火盯你带东西”的副驾搭档。」**
 
-本项目面向黑客松与真实存量燃油车后装市场打造，基于 **松果 CAM（正面触摸屏+麦+扬声器 / 背面固定后置前视摄像头） + ESP32-S3（行车感知与车内氛围警示灯） + 华硕 Ascent GX10 超算（不在车上！作为家庭私有云大脑与长尾路障 LoRA 微调训练工作站）** 协同设计，**取消易抖动掉电的双轴舵机云台**，实现低成本、零改装、不挑车型的车载 AI 进化外挂。
-
----
-
-## 核心差异化能力（4 大闭环）
-
-1. **远距离非标突发路障低延迟预警**：利用背面固定前视摄像头 + 远景道路视界 ROI 裁剪 + GX10 LoRA 微调轻量视觉大模型（`MiniCPM-V` 专精版），低延迟侦测**未被导航系统收录的山体滑坡、横倒路面树木、塌方落石、深积水**，即刻触发 ESP32 红黄爆闪、蜂鸣与极速短语音强预警。
-2. **类 Muse 个人助理 + 驾驶认知负荷门控 + 挥手盲操确认**：在途一句语音委托代发消息（支持飞书/企微/钉钉/Bark Webhook 实推到手机）、联动导航 ETA 订餐厅、预约外卖；结合 `MPU6050` 实时评估驾驶负荷，**急弯/急刹/路障高负荷期自动暂缓打扰**，恢复平稳后语音摘要并支持对着 `VL53L0X` **非接触挥手 / 轻拍机身免视物理授权执行**。
-3. **无总线接入的燃油车熄火防遗忘 & 待办系统**：支持在 `/settings` 自由编辑默认下车常带清单，同时支持**对话自动隐式抽词**（如随口说“把合同放后备箱了”即加入本次下车清单）；熄火停稳自动连同订餐/外卖取餐码一并语音播报。
-4. **以松果内置模型优先 + 可选模型商热切换 + 联网导航协作**：车上不放超算，松果 CAM 单机即可独立运行；默认最高优先级调用松果内置 OpenBMB `MiniCPM` 模型，车主可在 `/settings` 一键热切换 **华硕 GX10 私有超算大脑、通义千问、DeepSeek、豆包、智谱 GLM 或自定义 API**，并接入高德地图 Web API 查实时 ETA 与沿途加油站/服务区。
+本项目基于 **松果 CAM（MaixCAM2 / AX630C，正面 2.4 寸触摸屏+麦+扬声器 / 背面固定后置前视摄像头）+ ESP32-S3（行车感知与车内氛围警示灯）+ 华硕 Ascent GX10 超算（可选家庭私有云与长尾路障微调工作站，不放车上）** 打造。**已彻底取消易抖动掉电的双轴舵机云台**，做到低成本、零改装、不挑车型的燃油车 AI 进化外挂。
 
 ---
 
-## 规范化工作区导航（五人团队协同）
+## 一、 当前项目真实落地状态总览（诚实进度表）
+
+| 核心模块 | 当前状态 | 真实落地详情 | 剩余收口项 |
+| :--- | :---: | :--- | :--- |
+| **松果 2.4 寸物理屏 UI** | ✅ 已真机跑通 | `640×480` 思源黑体中文极简主屏（纯黑背景 + 中央大表情 + 底部两行数据 + 右上单一 `控制` 入口）+ 二级哑光控制台 | 现场按实测微调字号与交互细节 |
+| **板端 NPU 离线语音唤醒词** | ✅ 已真机跑通 | 基于 `am_3332_192_int8.mud`（7.2MB）+ 20,888 汉字拼音库；**默认唤醒词「团子」**，支持任意中文词 0.5 秒热重载，旁人闲聊 0 误触发 | 现场人声实测微调阈值（`0.20~0.45`） |
+| **O5 Harness 语音对话 + 8 工具** | ✅ 已真机跑通 | 松果 1.1.12 官方 `o5-harness-rs`（MiniCPM-o 5）与 StarCone 8 个自定义 HTTP 工具打通，换肤/木鱼/控灯/记物品闭环已验证 | 优化连续多轮口语工具命中率 |
+| **成员5 四皮肤动态视觉联动** | ✅ 已真机跑通 | 团子 / 紫金灭霸 / 抽象奶蛙 / 永雏塔菲（46 张 PNG + `/tuanzi` 动态网页 + 2.4 寸屏实时同步），`OBSTACLE` 最高优先级锁定 + 持久木鱼态 | 与成员5联调演练最终展示节奏 |
+| **手机/电脑集成控制台 `/debug`** | ✅ 已真机跑通 | 哑光工业风控制台（电脑左侧栏 + 手机底部 5 标签），集成皮肤/音量/唤醒词/演练/日志/模型热切 | 补一层面向普通用户的“极简一键引导” |
+| **松果硬件音量实时调节** | ✅ 已真机跑通 | 2.4 寸屏 & `/debug` 网页直接调用 ALSA `TX DIG GAIN`，零重启秒生效 | — |
+| **联网导航（高德 Web API）** | 🟡 差真实 Key | 代码已完整接入高德驾车路径规划与 POI 检索（无 Key 自动走高速路网兜底） | 在 `/debug` 或 `/settings` 填入高德 Web Key 实测真路线 |
+| **类 Muse 手机联动** | 🟡 差真机通道配通 | 已完成 MPU6050 驾驶负荷门控、挥手授权状态机、Webhook 推送器与 `/debug` 手机 `sms:/高德/美团` 协议桥 | 填入 Bark / 飞书 Webhook 或安卓 MacroDroid 跑通真手机弹窗 |
+| **远距非标路障真实触发** | 🟡 缺自动视觉巡检 | 模拟预警 + 最高优先级锁定 + VLM ROI 检测代码已就绪；当前 KWS 待机模式下尚未自动定时抓拍前路 | 接入后置镜头定时/语音触发真图扫描 + 实拍滑坡/倒树图片实测 |
+| **ESP32-S3 实体传感器联调** | ⏳ 等硬件到货 | 完整 JSON Lines V2 协议、模拟器与可直接烧录参考固件 `.ino` 已就绪（当前以 `--esp32 simulator` 运行） | 硬件到货后切 `--esp32 serial` 与成员3串口联调 |
+| **华硕 GX10 私有云 / LoRA** | ⏳ 可选扩展 | 多模型商热切接口与 `training/` 路障微调数据脚本已就绪 | 有空余时间后对接 GX10 Ollama 地址演示私有大脑 |
+
+> 完整模块清单、差距分析与按小时拆分的下一步行动计划请看：**[项目现状审计与下一步落地路线图](./docs/PROJECT_STATUS_AND_ROADMAP.md)**。
+
+---
+
+## 二、 规范化仓库目录结构
 
 ```text
 hackflows-/
-├── README.md                          # 项目总览与快速启动（本文件）
-├── docs/                              # 【统一核心文档库】
-│   ├── ARCHITECTURE_AND_PROTOCOL.md   # V2 系统架构、ESP32 JSON Lines V2 协议与全量 HTTP API
-│   ├── PRODUCT_STRATEGY_AND_PATENTS.md # 竞品对标、产品重塑、低成本 BOM 与 3+1 专利护城河方案
-│   └── TEAM_WORKFLOW_AND_HANDOFF.md   # 五人最新分工重排（去云台止损）与分阶段联调验收清单
-├── ai_interaction_system/             # 【成员4 ik76】AI 交互核心代码、四页同源 UI、后置视觉与测试
-│   ├── config/config.json             # 多模型商预设、传感器阈值与系统参数
-│   ├── robot_ai/                      # brain / pinecone / hardware / protocol 模块
-│   ├── scripts/                       # start_car_node.py（真车载单机）/ start_all_local.py / start_gx10_server.py
-│   ├── firmware_reference/            # ESP32-S3 无云台 V2 参考固件
-│   ├── training/                      # 华硕 GX10 远距路障 MiniCPM-V LoRA 微调数据规范与预处理脚本
-│   └── tests/test_end_to_end.py       # 9 项全链路单元与端到端自动化测试
-├── hardware/                          # 【成员2 晴天】无云台车载外壳、后置镜头开孔与供电稳压规范
-├── firmware/                          # 【成员3 北辰浅港】ESP32-S3 传感与灯环开发工作区
-└── ui_and_pitch/                      # 【成员5 济宁下小雨】屏幕表情视觉、路演剧本与 PPT 素材工作区
+├── README.md                                  # 项目总览、真实进度表与快速启动（本文件）
+├── docs/                                      # 【统一核心技术与交接文档库】
+│   ├── PROJECT_STATUS_AND_ROADMAP.md          # 现状全盘梳理、ik76 交付清单、未落地痛点与下一步行动计划
+│   ├── ARCHITECTURE_AND_PROTOCOL.md           # V2.1 系统整体架构、外设独占规范与 ESP32 JSON Lines V2 协议
+│   ├── API_AND_INTERFACE_SPEC.md              # 全量 HTTP REST API、8 个 O5 工具、唤醒词/音量/导航/手机联动接口文档
+│   ├── TEAM_WORKFLOW_AND_HANDOFF.md           # 五人分工重排与 1 对 1 交接包（含各自验收命令与路演剧本）
+│   └── PRODUCT_STRATEGY_AND_PATENTS.md        # 竞品对标、¥399 BOM 账本与 3+1 专利护城河方案
+├── ai_interaction_system/                     # 【成员4 ik76】车端 AI 交互核心代码、板端脚本与测试
+│   ├── README.md                              # AI 子系统开发与板端运维手册
+│   ├── config/config.json                     # 多模型商预设（松果 MAP 优先）、传感器阈值与系统参数
+│   ├── assets/                                # 成员5 四皮肤 46 张 240x320 PNG + 实时同步版 tuanzi_face.html
+│   ├── robot_ai/
+│   │   ├── brain/                             # fsm / server / llm_providers / hazard_detector / muse_agent / navigation / reminders / journal
+│   │   ├── pinecone/                          # wake_words(20888字转拼音) / harness_bridge(8工具) / debug_hub_html / ui_server / camera / board_env
+│   │   ├── hardware/                          # transport (Serial/TCP/Simulator) / esp32_simulator
+│   │   └── protocol/                          # schemas (V2 无云台协议 + 17态/7态表情映射)
+│   ├── scripts/
+│   │   ├── run_tuanzi_on_board.sh             # 【板端一键启动】2.4寸极简屏 + NPU「团子」唤醒 + StarCone 伴侣
+│   │   ├── restore_launcher.sh                # 【板端一键退出】恢复松果 CAM 原厂桌面
+│   │   ├── deploy_to_pineacam.sh              # Mac 一键打包上传代码到松果 CAM
+│   │   ├── pineacam_face_display.py           # 松果 2.4寸 640x480 原生中文主屏 + 二级控制台
+│   │   ├── starcone_voice_manager.py          # 唤醒词 <-> O5 实时语音单进程独占调度器
+│   │   ├── starcone_kws_worker.py             # AX630C NPU 离线中文拼音唤醒词子进程
+│   │   ├── setup_pineacam_o5.py               # 生成 /root/o5_config.json（8工具 + 防回声参数）
+│   │   ├── start_car_node.py                  # 车端服务主入口（--harness-companion / --esp32 serial|simulator）
+│   │   └── start_all_local.py                 # 电脑本地零硬件仿真联调入口
+│   ├── firmware_reference/esp32s3_protocol_demo.ino  # 给成员3的 ESP32-S3 V2 无云台可直接烧录参考固件
+│   ├── training/                              # 华硕 GX10 远距路障 MiniCPM-V LoRA 微调数据脚本与样例
+│   └── tests/test_end_to_end.py               # 10 项全链路单元与端到端自动化测试
+├── hardware/README.md                         # 【成员2 晴天】无云台车载外壳、后置镜头开孔与供电规范
+├── firmware/README.md                         # 【成员3 北辰浅港】ESP32-S3 传感与灯环交接验收清单
+└── ui_and_pitch/                              # 【成员5 济宁下小雨】团子表情交付包、路演剧本与 PPT 素材指引
 ```
 
 ---
 
-## 30 秒本地启动与全链路验证（macOS / Windows / Linux 通用）
+## 三、 30 秒快速启动指南
 
+### 1. 电脑本地仿真与自动化测试（无需松果 / ESP32 硬件）
 ```bash
 cd ai_interaction_system
 
-# 1. 运行 9 项全链路单元与端到端集成测试（零外部依赖，约 1 秒完成）
+# 运行 10 项全链路单元与端到端测试（约 2 秒完成）
 python3 tests/test_end_to_end.py
 
-# 2. 启动一体化仿真与四页联调控制台
+# 启动本地一体化仿真服务（端口 8080 网关 + 8090 网页 UI）
 python3 scripts/start_all_local.py
 ```
 
-启动后在浏览器中打开以下 **4 个同源页面**（支持局域网手机扫码直接访问，零跨域问题）：
-* **纯享副驾萌脸屏**：`http://127.0.0.1:8090/face`
-* **车主设置（可选模型商 / 下车遗忘清单 / Webhook / 高德 Key）**：`http://127.0.0.1:8090/settings`
-* **台下导演无线遥控 & 路障/Muse/传感模拟台**：`http://127.0.0.1:8090/director`
-* **今日出行情绪、路障留影与旅拍手账（GX10 复盘）**：`http://127.0.0.1:8090/journal`
-
-### 松果 CAM 真车载独立部署（车上无需超算）
+### 2. 松果 CAM 真机一键部署与启动（当前已验证环境：MaixCAM2 + O5 Harness 1.1.12）
 ```bash
+# 第一步（在 Mac 电脑执行）：打包同步最新代码到松果 CAM（密码 sipeed）
 cd ai_interaction_system
-pip install -r requirements-pinecone.txt
-python3 scripts/start_car_node.py --esp32 serial --serial-port /dev/ttyUSB0
+bash scripts/deploy_to_pineacam.sh 192.168.43.23
+
+# 第二步（SSH 登录松果 CAM 执行）：一键启动 2.4 寸极简屏 + NPU「团子」唤醒 + 8工具伴侣
+ssh root@192.168.43.23 "bash /root/starcone/scripts/run_tuanzi_on_board.sh"
+
+# 需要切 Wi-Fi 或回原厂桌面时，在板端点击「控制 → 形象系统 → 返回原厂桌面(双击)」或执行：
+ssh root@192.168.43.23 "bash /root/starcone/scripts/restore_launcher.sh"
 ```
+
+### 3. 手机 / 电脑浏览器访问入口（同源反代 `/api/*`，局域网零跨域）
+- **集成控制台（推荐 · 手机/电脑自适应）**：`http://<松果IP>:8090/debug`（别名 `/console`）
+- **四皮肤动态大屏（成员5交付包实时同步）**：`http://<松果IP>:8090/tuanzi`
+- **完整配置与唤醒词/下车清单管理**：`http://<松果IP>:8090/settings`
+- **纯享副驾大眼睛屏**：`http://<松果IP>:8090/face`
+- **导演遥控台**：`http://<松果IP>:8090/director`
+- **今日出行与路障旅拍手账**：`http://<松果IP>:8090/journal`
 
 ---
 
-## 文档索引
+## 四、 核心文档导航（给队友与交接人员）
 
-* [系统架构、ESP32 V2 通信协议与 REST API 契约](./docs/ARCHITECTURE_AND_PROTOCOL.md)
-* [市场竞品对标、产品定位与 3+1 专利护城河白皮书](./docs/PRODUCT_STRATEGY_AND_PATENTS.md)
-* [五人团队分工重排与分阶段联调手册](./docs/TEAM_WORKFLOW_AND_HANDOFF.md)
-* [华硕 GX10 远距路障 MiniCPM-V LoRA 微调工程模板](./ai_interaction_system/training/README.md)
+| 文档 | 面向读者 | 核心内容 |
+| :--- | :--- | :--- |
+| **[项目现状审计与下一步落地路线图](./docs/PROJECT_STATUS_AND_ROADMAP.md)** | `ik76` / `stefan` | 已完成工作全清单、未落地差距分析、P0→P2 清晰推进顺序 |
+| **[全量 API、工具与外部联动接口规范](./docs/API_AND_INTERFACE_SPEC.md)** | 全体研发 / 手机联调 | 24 个 HTTP 接口、8 个 O5 工具、唤醒词/音量/导航/Muse 手机桥接入规范 |
+| **[系统架构与 ESP32 V2 通信协议](./docs/ARCHITECTURE_AND_PROTOCOL.md)** | `stefan` / `北辰浅港` / `晴天` | 端云手机拓扑、松果外设独占约束、ESP32 JSON Lines V2 完整帧定义 |
+| **[五人团队分工与 1 对 1 交接手册](./docs/TEAM_WORKFLOW_AND_HANDOFF.md)** | 全体 5 名成员 | 给每位队友的明确输入/输出交接清单、联调验收命令与路演 4 幕剧本 |
+| **[产品差异化、BOM 与 3+1 专利白皮书](./docs/PRODUCT_STRATEGY_AND_PATENTS.md)** | `济宁下小雨` / `stefan` | 竞品对比、定价与低成本 BOM、3 项发明 + 1 项实用新型专利交底骨架 |
+| **[AI 交互子系统开发与运维手册](./ai_interaction_system/README.md)** | `ik76` / 后续接手开发者 | 本地测试、板端排查命令、常见问题与恢复方案 |

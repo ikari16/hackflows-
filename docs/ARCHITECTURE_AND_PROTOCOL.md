@@ -1,66 +1,93 @@
-# 星果 StarCone · 经典燃油车 AI 行动副驾系统架构与接口协议规范 (V2 无云台版)
+# 星果 StarCone · 系统架构与硬件通信协议规范 (V2.1 无云台真机版)
 
-> 本文档为五人团队（`stefan`、`晴天`、`北辰浅港`、`ik76`、`济宁下小雨`）共同遵守的唯一系统架构与跨模块通信契约（Protocol `v=2`）。
+> 本文档为五人团队共同遵守的系统架构规范与硬件协议标准（Protocol `v=2`）。完整 24+ HTTP 接口与外部联调细节请同步参阅 [API_AND_INTERFACE_SPEC.md](./API_AND_INTERFACE_SPEC.md)。
 
 ---
 
-## 1. 系统整体拓扑（车上不放超算，固定视角前后双功）
+## 1. 系统整体拓扑（松果 CAM 真机落地形态）
 
 ```mermaid
 flowchart LR
-    subgraph CAR["车内独立本体 (松果 CAM + ESP32-S3，零改装插点烟器 Type-C 即用)"]
+    subgraph CAR["车内独立本体 (松果 CAM + ESP32-S3，零改装插电即用)"]
         direction TB
-        subgraph PC["松果 CAM (车端边缘主机 · 正面交互 + 背面固定前视眼)"]
-            FRONT["正面: 触摸屏(/face) + 麦(离线唤醒/VAD) + 扬声器(防回声锁)"]
-            REAR["背面: 固定后置摄像头 (朝前挡风玻璃)"]
-            EDGE["车端核心引擎: L0快反 / FSM / 远距路障ROI / 下车清单 / Muse门控 / 导航协作"]
-            FRONT <--> EDGE
-            REAR --> EDGE
+        subgraph PC["松果 CAM (MaixCAM2 / AX630C · 447MB RAM)"]
+            UI24["2.4寸原生触摸屏 (pineacam_face_display.py)\n纯黑极简主屏(2行HUD+控制键) + 二级控制台"]
+            KWS["NPU 离线唤醒子进程 (starcone_kws_worker.py)\nam_3332_192_int8.mud (7.2MB) · 默认「团子」"]
+            VM["语音独占调度中心 (starcone_voice_manager.py)\nNPU唤醒 <-> O5 Harness --headless --mode audio"]
+            O5["O5 Harness 1.1.12 (MiniCPM-o 5 实时语音 + 8工具)"]
+            GW["StarCone 核心网关 (:8080) + 6页同源 Web UI (:8090)\nFSM / 路障ROI / Muse门控 / 下车清单 / 导航 / 唤醒词管理"]
+            REAR["背面固定后置摄像头 (朝前挡风玻璃)"]
+            KWS <--> VM
+            O5 <--> VM
+            O5 -- "8 Custom HTTP Tools" --> GW
+            UI24 <--> GW
+            REAR --> GW
         end
-        subgraph ESP["ESP32-S3 (车身小脑与行车传感 · 成员3 北辰浅港)"]
-            PROTO["JSON Lines V2 协议解析 (UART 115200)"]
-            LED["WS2812 氛围与警示灯环 (含 alert_brake / alert_hazard)"]
-            SENS["MPU6050(急刹/倾角/颠簸) + VL53L0X(迎宾/挥手盲操) + 触摸 + ACC熄火"]
+        subgraph ESP["ESP32-S3 (车身小脑与传感 · 成员3 北辰浅港)"]
+            PROTO["JSON Lines V2 协议 (UART 115200 8N1)"]
+            LED["WS2812 氛围与警示灯环 (alert_brake / alert_hazard)"]
+            SENS["MPU6050(急刹/倾角/颠簸) + VL53L0X(迎宾/挥手) + 触摸 + ACC熄火"]
             PROTO --> LED
             SENS --> PROTO
         end
-        EDGE <== "机身内部 UART 串口 115200 8N1" ==> PROTO
+        GW <== "UART 串口 115200 / 模拟器" ==> PROTO
     end
 
-    subgraph AI["多模型商端云算力路由 (/settings 热切换)"]
-        M0["第一优先: 松果内置模型 (OpenBMB MiniCPM-o / MiniCPM-V)"]
-        M1["可选云端 API: 通义千问 / DeepSeek / 豆包 / 智谱 / 自定义"]
-        M2["华硕 GX10 私有超算 (不在车上!): 家庭私有大脑 + 行程手账 + LoRA 路障微调"]
+    subgraph PHONE["手机 / 电脑伴侣端 (同局域网零跨域)"]
+        WEB["哑光控制台 /debug & 四皮肤大屏 /tuanzi"]
+        BRIDGE["Muse 手机执行桥: Bark / 飞书 / 企微 / MacroDroid / SMS·高德·美团 DeepLink"]
     end
 
-    subgraph EXT["外部协作服务"]
-        NAV["高德地图 Web API (ETA / 沿途服务区与加油站)"]
-        HOOK["Muse 真发消息 Webhook (飞书 / 企业微信 / 钉钉 / Bark)"]
+    subgraph CLOUD["多模型商与外部服务 (/settings 热切换)"]
+        M0["第一优先: 松果内置 / MAP (MiniCPM-o 5 & MiniCPM-V-4.7-35B)"]
+        M1["可选云端 API: 通义 / DeepSeek / 豆包 / 智谱 / 自定义"]
+        M2["可选华硕 GX10 私有超算 (不在车上): 私有大脑 + 手账复盘 + LoRA 微调"]
+        NAV["高德地图 Web API (路线 ETA / 沿途服务区加油站)"]
     end
 
-    EDGE --> M0
-    EDGE --> M1
-    EDGE --> M2
-    EDGE --> NAV
-    EDGE --> HOOK
+    WEB <--> GW
+    GW --> BRIDGE
+    GW --> M0
+    GW --> M1
+    GW --> M2
+    GW --> NAV
 ```
 
 ---
 
-## 2. 跨模块通信协议：AI 引擎 <-> ESP32-S3（JSON Lines `v=2`）
+## 2. 松果 CAM 板端进程与硬件资源独占设计
 
-传输层默认采用 **松果 CAM 与 ESP32-S3 机身内部 UART 串口（`115200, 8N1`）**，同时兼容局域网 Wi-Fi TCP（`:9000`），每帧单行紧凑 JSON + `\n` 结尾。
+松果 CAM（AX630C）的屏幕 `VO`、摄像头 `VI`、声卡 `hw:0,0` 均为单进程独占外设。为确保演示全程零报错、零冲突、零自打断，板端严格运行 **4 个协作进程**（总可用内存富余约 `270 MB`）：
 
-### 2.1 下行控制帧（松果 -> ESP32-S3）
-已移除旧版 `gimbal` 舵机字段，新增 `state`、`emotion` 与 `buzzer` 同步字段（若 ESP32 接副屏或蜂鸣器可直接消费）：
+| 进程 | 内存 | 独占硬件 / 端口 | 职责 |
+| :--- | :---: | :--- | :--- |
+| `start_car_node.py --harness-companion` | ~34 MB | TCP `:8080`, `:8090`, ESP32 串口 | 核心业务网关、24+ API、8 个 O5 工具、6 页 Web UI、硬件音量控制 |
+| `pineacam_face_display.py` | ~56 MB | `display.Display(640,480)` + `TouchScreen` | 2.4 寸 OLED 极简主屏（两行数据 + 单一控制入口）与二级哑光控制台 |
+| `starcone_voice_manager.py` | ~22 MB | 协调 `hw:0,0` 交接 + `aplay` 提示音 | 监听 `/api/v1/wake_words` 热更新，按需拉起/关闭 KWS 与 O5，零设备冲突 |
+| `starcone_kws_worker.py` ↔ `o5-harness-rs` | ~38 MB / ~16 MB | 互斥独占 `hw:0,0` 麦克风 | 待机跑 7.2MB NPU 离线中文唤醒词（默认「团子」）；命中后释放麦交棒 O5 实时语音 |
+
+> **关键防坑铁律**：
+> 1. 启动 `pineacam_face_display.py` 前必须 `systemctl stop launcher.service` 并清理 `launcher_daemon`/`launcher`，否则 `VO init failed (0x80038a80)`。
+> 2. 切勿修改 `/maixapp/modelbest/`（OTA 托管）；仅写 `/root/o5_config.json`。
+> 3. 单次后置摄像头抓拍后必须立即 `cam.close()` 再发网络请求，避免 `AX_POOL` 崩溃。
+
+---
+
+## 3. ESP32-S3 双向通信协议（JSON Lines `v=2`）
+
+传输层：松果 CAM ↔ ESP32-S3 **UART 串口 `115200 8N1`**（兼容局域网 TCP `:9000` 与软件模拟器 `--esp32 simulator`），单行紧凑 JSON + `\n`。
+
+### 3.1 下行控制帧（松果 → ESP32-S3）
+已移除旧版 `gimbal` 舵机字段，新增成员5 7 态 `face_cmd`、`skin` 与 `buzzer`：
 ```json
-{"v":2,"seq":12,"type":"cmd","state":"ALERT","emotion":"alert","light":{"mode":"alert_hazard","rgb":[255,30,0],"brightness":85,"period_ms":220},"buzzer":"hazard"}
+{"v":2,"seq":12,"type":"cmd","state":"ALERT","emotion":"alert","face_cmd":"OBSTACLE","skin":"thanos","light":{"mode":"alert_hazard","rgb":[255,30,0],"brightness":85,"period_ms":220},"buzzer":"hazard"}
 ```
-* **`light.mode` 枚举**：`off`（熄灭）、`solid`（常亮）、`breathe`（呼吸）、`blink`（慢闪）、`rainbow`（流光彩虹）、`speaking`（说话律动）、`alert_brake`（急刹红灯爆闪）、`alert_hazard`（远距山体滑坡/倒树红黄双色交替爆闪）。
-* **`buzzer` 枚举**：`null` | `"wake"` | `"snap"` | `"remind"` | `"alert"` | `"hazard"`。
-* **亮度硬件保护上限**：编译器强制限幅 `brightness <= 85`，避免 WS2812 峰值拉低 5V 供电。
+* **`face_cmd`（7 态）**：`IDLE` / `THINK` / `HAPPY` / `TOUCHED` / `MOKU` / `OBSTACLE` / `DROWSY`
+* **`light.mode`**：`off` / `solid` / `breathe` / `blink` / `rainbow` / `speaking` / `alert_brake` / `alert_hazard`（红黄交替爆闪）
+* **`buzzer`**：`null` | `"wake"` | `"snap"` | `"remind"` | `"alert"` | `"hazard"` | `"moku"`
+* **供电安全限幅**：编译器强制 `brightness <= 85`，防止灯环峰值拉低 5V 电源。
 
-### 2.2 上行确认、遥测与车载事件帧（ESP32-S3 -> 松果）
+### 3.2 上行确认、遥测与车载事件帧（ESP32-S3 → 松果）
 ```json
 {"v":2,"ack":12,"type":"ack","ok":true}
 {"v":2,"type":"telemetry","data":{"distance_mm":650,"roll":18.5,"pitch":1.2,"accel_x":-0.12,"accel_y":0.38,"accel_z":1.02,"vbat":5.0,"acc_power":true}}
@@ -71,30 +98,8 @@ flowchart LR
 {"v":2,"type":"event","event":"rough_bump","data":{"roll":38.0,"shake":true}}
 {"v":2,"type":"event","event":"engine_off","data":{"reason":"acc_power_drop"}}
 ```
-* **物理传感器事件优先级规则**：
-  1. `wave`（`<150mm` 挥手）或 `touch`：若当前存在待授权的 **Muse 个人助理任务** -> **直接完成免视物理授权并执行**；否则 `wave` 在说话时静音打断、空闲时触发后置镜头盲拍前方风景，`touch` 触发摸头解压。
-  2. `telemetry`（建议 `10Hz`）：实时驱动松果 `/face` 屏幕大眼睛重力惯性甩动，并实时计算 **驾驶认知负荷（`low` / `high`）** 门控 Muse 交互时机。
-  3. `engine_off`（或遥测中 `acc_power: false`）：立刻触发下车防遗忘清单播报（常带固定项 + 本次对话提取临时项 + 驻车待办 + 订餐/外卖取餐码）。
 
----
-
-## 3. 核心 HTTP REST API 列表（网关 `:8080`，UI 端口 `:8090` 全量同源反代）
-
-| 路径 | 方法 | 说明 |
-| :--- | :--- | :--- |
-| `/health`、`/api/v1/state` | `GET` | 获取全局状态快照（UI 表情、驾驶负荷、导航 ETA、待授权 Muse、活跃路障与传感器数据） |
-| `/api/v1/interact/wake` | `POST` | 语音/触屏物理唤醒 |
-| `/api/v1/interact/text` | `POST` | 统一文本交互（自动串联 Muse 确认 -> 路障指令 -> 熄火 -> 隐式遗忘抽取 -> Muse 草拟 -> 导航 -> 视觉 -> L0 -> 多模型商） |
-| `/api/v1/interact/voice` | `POST` | 上传 16kHz WAV Base64 音频执行 ASR + 交互 |
-| `/api/v1/interact/vision` | `POST` | 后置摄像头抓拍前方道路/风景并走多模态 VLM 问答 |
-| `/api/v1/interact/playback_done` | `POST` | 播报完成通知，触发状态机 `SPEAKING -> LISTENING/IDLE` 精准回落 |
-| `/api/v1/hazard/scan` | `POST` | 远距离非标突发路障低延迟扫描（支持真实 VLM 推理或 `simulated_hazard` 展台演练） |
-| `/api/v1/muse` | `GET` | 查询当前驾驶负荷与 Muse 待办/已完成任务队列 |
-| `/api/v1/muse/approve` / `cancel` | `POST` | 授权执行或取消待确认 Muse 任务 |
-| `/api/v1/reminders` | `GET/POST` | 查询与自由编辑默认下车常带清单、提醒风格、临时遗忘物与待办事项 |
-| `/api/v1/parking/engine_off` | `POST` | 触发燃油车熄火下车遗忘物语音播报并自动清空一次性临时项 |
-| `/api/v1/nav/route` | `POST` | 规划路线（高德 Web API 实连或内置高速路网兜底） |
-| `/api/v1/settings` / `settings/test` | `GET/POST` | 车主账号登录、可选模型商热切换、Webhook/高德 Key 配置与一键连通性测试 |
-| `/api/v1/journal` / `journal/summarize` | `GET/POST` | 查询行车事件与后置旅拍照片，调用华硕 GX10 私有大脑生成行程复盘手账 |
-| `/api/v1/audio/latest` | `GET` | 松果端后台播报线程轮询由传感器或 `/director` 触发的最新语音 |
-| `/api/v1/snapshots/<filename>` | `GET` | 访问后置镜头抓拍落盘的 JPEG 路况/风景照 |
+### 3.3 交互与安全优先级规则
+1. **`OBSTACLE` 路障预警最高优先级锁定**：活跃路障警报期间，低优先级 `touch` / `proximity` 不得覆盖警报画面与爆闪，直到超时或手动解除。
+2. **驾驶认知负荷门控（发明专利 1）**：`telemetry` 检测到 `|roll| >= 16°`、急刹、颠簸或活跃路障时切入 `high` 负荷，新起草的 Muse 任务自动挂起暂缓打扰；恢复平稳后自动提示，并对着 `VL53L0X` **挥手（`<150mm`）或轻拍触摸** 完成免视授权执行。
+3. **持久木鱼态**：进入 `moku` 后语音播报结束不会重置回 `idle`，持续保持木鱼画面并支持点屏/语音高频累加功德，直到主动退出或触发高优安全预警。

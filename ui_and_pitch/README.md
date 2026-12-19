@@ -1,12 +1,16 @@
-# 屏幕 UI 动效、路演剧本与 PPT 素材工作区（成员5：济宁下小雨）
+# 屏幕 UI 视觉、路演剧本与 PPT 素材工作区（成员5：济宁下小雨）
 
-## 1. 屏幕表情 UI 快速迭代方式
-* 屏幕前端页面直接位于 [`ai_interaction_system/robot_ai/pinecone/ui_server.py`](../ai_interaction_system/robot_ai/pinecone/ui_server.py) 的 `FACE_HTML` 中，访问 `http://<松果IP>:8090/face` 即可全屏预览；
-* 只需关注 10 种 `emotion`（`neutral / happy / curious / thinking / shy / proud / dizzy / sleepy / surprised / alert`）与 9 种 `state` 的视觉样式打磨，所有数据同步已由后端自动完成。
+## 1. 四皮肤表情交付包已全量集成上板
+- 你的交付包 `团子-表情交付包-20261219.zip` 已解包存档于 `ui_and_pitch/tuanzi_delivery/`，并已同步部署到 `ai_interaction_system/assets/`：
+  - **4 套皮肤 46 张 `240×320` PNG**（`tuanzi` 团子 / `thanos` 紫金灭霸 / `naiwa` 抽象奶蛙 / `taffy` 永雏塔菲）已跑在松果 2.4 寸物理屏（极简纯黑主屏 + 底部两行数据 + 右上单一 `控制` 入口 + 二级哑光控制台）。
+  - **动态大屏页**：访问 `http://<松果IP>:8090/tuanzi`（已自动注入 350ms 实时同步桥，与松果小屏及语音毫秒联动）。
+  - 严格遵守你的状态优先级规则：`OBSTACLE` 路障预警最高优先级锁定，不被低优触摸覆盖；`MOKU` 持久木鱼模式支持语音与点屏高频连敲。
 
-## 2. PPT 核心素材直取目录
-* 市场竞品对比表（极氪 EVA / CAMI o2 / 70迈 / Meta Muse）、¥399~¥499 低成本 BOM 账本与 **3+1 项专利布局** 直接取自：[`docs/PRODUCT_STRATEGY_AND_PATENTS.md`](../docs/PRODUCT_STRATEGY_AND_PATENTS.md)
-* 四幕路演黄金剧本直接取自：[`docs/TEAM_WORKFLOW_AND_HANDOFF.md`](../docs/TEAM_WORKFLOW_AND_HANDOFF.md)
+## 2. 路演手机总控台（手机/电脑自适应）
+- 比赛现场请在手机浏览器打开并收藏：**`http://<松果IP>:8090/debug`**
+- 手机端底部 5 标签（`总览` / `唤醒` / `Muse` / `演练` / `系统`）可单手静默切换皮肤、调音量、改自定义唤醒词、一键演练山体滑坡/Muse/熄火清单，兼顾现场展示与嘈杂环境保底。
 
-## 3. 比赛现场无线保底操作台
-* 提前在手机浏览器收藏 `http://<松果IP>:8090/director`，现场若因嘈杂导致麦克风拾音受影响，可在台下静默一键触发四幕核心演示（含远距路障预警、Muse 授权执行、熄火下车提醒）。
+## 3. PPT 与答辩素材直取目录
+- 竞品对标、¥399~¥499 低成本 BOM 与 **3+1 专利护城河**：[`../docs/PRODUCT_STRATEGY_AND_PATENTS.md`](../docs/PRODUCT_STRATEGY_AND_PATENTS.md)
+- 四幕黄金路演脚本与 1 对 1 联调清单：[`../docs/TEAM_WORKFLOW_AND_HANDOFF.md`](../docs/TEAM_WORKFLOW_AND_HANDOFF.md)
+- 当前真实落地进度与待收口清单：[`../docs/PROJECT_STATUS_AND_ROADMAP.md`](../docs/PROJECT_STATUS_AND_ROADMAP.md)
