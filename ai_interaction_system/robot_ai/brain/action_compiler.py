@@ -13,6 +13,7 @@ from robot_ai.protocol.schemas import (
     LightCommand,
     LightMode,
     RobotState,
+    resolve_tuanzi_and_esp_face,
 )
 
 # 常用中英文颜色名 -> RGB 映射词典
@@ -123,6 +124,7 @@ class ActionCompiler:
         self,
         intent: LLMIntentOutput,
         target_state: str = RobotState.SPEAKING.value,
+        active_skin: str = "tuanzi",
     ) -> Tuple[FaceMotion, Esp32CommandFrame]:
         """返回 (屏幕瞳孔/表情动效, ESP32-S3 标准 JSON Lines 控制帧)."""
         seq = next(self._seq_counter)
@@ -169,17 +171,22 @@ class ActionCompiler:
             buzzer = "alert"
         elif intent.source.startswith("parking:"):
             buzzer = "remind"
+        elif intent.emotion == "moku":
+            buzzer = "moku"
         elif intent.save_snapshot:
             buzzer = "snap"
         elif intent.source.startswith("wake:"):
             buzzer = "wake"
 
+        _, esp_face_cmd = resolve_tuanzi_and_esp_face(target_state, intent.emotion)
         esp_frame = Esp32CommandFrame(
             seq=seq,
             type="cmd",
             light=light_cmd,
             state=target_state,
             emotion=intent.emotion,
+            face_cmd=esp_face_cmd,
+            skin=active_skin,
             buzzer=buzzer,
         )
         return face_motion, esp_frame

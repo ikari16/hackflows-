@@ -32,7 +32,8 @@ O5_COPILOT_TASK_PROMPT = (
     "5) 车主说熄火、停车下车或问下车别忘带什么时，调用 trigger_engine_off_reminder。"
     "6) 车主让发消息、订餐厅、点外卖时，调用 muse_personal_task 起草并说明需挥手或口头确认；确认或取消时调用 muse_confirm_or_cancel。"
     "7) 问导航时间、查加油站服务区或车辆平稳度状态时，调用 check_vehicle_and_nav。"
-    "8) 委派后台多步任务时，请把完整目的地、人物和需求一次说清楚。"
+    "8) 车主说换皮肤（团子/灭霸/奶蛙/塔菲）、敲木鱼功德加一或喊好困提神时，调用 switch_skin_or_fun_mode。"
+    "9) 委派后台多步任务时，请把完整目的地、人物和需求一次说清楚。"
 )
 
 
@@ -173,6 +174,22 @@ def build_o5_custom_http_tools(base_url: str = "http://127.0.0.1:8080") -> List[
             "timeoutSeconds": 8,
             "maxResultChars": 400,
         },
+        {
+            "name": "switch_skin_or_fun_mode",
+            "description": "切换机器人四套专属表情皮肤（tuanzi 团子 / thanos 紫金灭霸 / naiwa 抽象奶蛙 / taffy 永雏塔菲），或触发堵车敲木鱼解压(moku)、长途防困醒醒提醒(drowsy)。",
+            "url": f"{prefix}/switch_skin_or_fun_mode",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "skin": {"type": "string", "enum": ["tuanzi", "thanos", "naiwa", "taffy"]},
+                    "mode": {"type": "string", "enum": ["moku", "drowsy"]},
+                },
+            },
+            "foreground": True,
+            "background": False,
+            "timeoutSeconds": 5,
+            "maxResultChars": 240,
+        },
     ]
 
 
@@ -274,6 +291,20 @@ def handle_o5_tool_call(
             "ok": True,
             "spoken_reply": f"当前驾驶平稳度{orch.journal.compute_smoothness_score()}分，负荷状态{st['driving_load']}（{st['driving_load_reason']}），供电正常。",
         }
+
+    if tool_name == "switch_skin_or_fun_mode":
+        skin = str(args.get("skin", "")).strip().lower()
+        mode = str(args.get("mode", "")).strip().lower()
+        if skin:
+            res = orch.set_skin(skin, synthesize_audio=False)
+            return {"ok": res.get("ok", False), "spoken_reply": res.get("ui_state", {}).get("subtitle_ai", "已切换皮肤。")}
+        if mode == "moku":
+            res = orch.trigger_moku(synthesize_audio=False)
+            return {"ok": True, "spoken_reply": res["ui_state"]["subtitle_ai"]}
+        if mode == "drowsy":
+            res = orch.trigger_drowsy(synthesize_audio=False)
+            return {"ok": True, "spoken_reply": res["ui_state"]["subtitle_ai"]}
+        return {"ok": False, "spoken_reply": "请说明要切换哪套皮肤，或者要敲木鱼/防困提醒哦。"}
 
     return {"ok": False, "spoken_reply": f"未识别的工具 {tool_name}"}
 

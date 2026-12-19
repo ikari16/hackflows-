@@ -35,6 +35,8 @@ from robot_ai.protocol.schemas import (
     RobotState,
     SensorSnapshot,
     UIStateFrame,
+    VALID_SKINS,
+    resolve_tuanzi_and_esp_face,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,6 +114,10 @@ class InteractionOrchestrator:
         self.active_hazard: Optional[Dict[str, Any]] = None
         self._hazard_clear_at: float = 0.0
         self._muse_off_car_notes: List[str] = []
+        self.active_skin: str = str(cfg.get("system", {}).get("default_skin", "tuanzi"))
+        if self.active_skin not in VALID_SKINS:
+            self.active_skin = "tuanzi"
+        self.moku_count: int = 0
 
         self.history: List[Dict[str, str]] = []
         self.last_interaction_ts: float = time.time()
@@ -269,6 +275,7 @@ class InteractionOrchestrator:
         with self._lock:
             self.state = state
             muse_st = self.muse.get_state()
+            tuanzi_state, esp_face_cmd = resolve_tuanzi_and_esp_face(state.value, emotion)
             frame = UIStateFrame(
                 state=state.value,
                 emotion=emotion,
@@ -295,6 +302,10 @@ class InteractionOrchestrator:
                 pending_muse=muse_st["pending_task"],
                 active_hazard=self.active_hazard,
                 active_nav=self.nav.active_trip,
+                active_skin=self.active_skin,
+                tuanzi_state=tuanzi_state,
+                esp_face_cmd=esp_face_cmd,
+                moku_count=self.moku_count,
                 timestamp=time.time(),
             )
             self.ui_frame = frame
@@ -357,7 +368,7 @@ class InteractionOrchestrator:
 
         with self._lock:
             face_motion, esp_frame = self.compiler.compile(
-                intent, target_state=target_state.value
+                intent, target_state=target_state.value, active_skin=self.active_skin
             )
             self.current_face_motion = face_motion.to_dict()
             if esp_frame.light:
@@ -549,6 +560,71 @@ class InteractionOrchestrator:
             journal_category="muse",
         )
 
+    # ===== 3.5 四皮肤切换 / 电子木鱼解压 / 长途防困醒醒（对齐成员5 团子表情交付包） =====
+
+    def set_skin(self, skin_id: str, synthesize_audio: bool = True) -> Dict[str, Any]:
+        skin = skin_id.strip().lower()
+        if skin not in VALID_SKINS:
+            return {"ok": False, "error": f"invalid_skin:{skin}", "valid_skins": list(VALID_SKINS)}
+        with self._lock:
+            self.active_skin = skin
+        skin_lines = {
+            "tuanzi": ("已切换回原版团子皮肤，简简单单陪你安全驾驶！", "#00C8FF"),
+            "thanos": ("紫金灭霸已降临中控台，六颗无限宝石就绪，前方堵车让我打个响指！", "#9B30FF"),
+            "naiwa": ("哈哈哈哈抽象奶蛙已上线，堵车无聊可以让我拍肚皮解闷！", "#FFD400"),
+            "taffy": ("永雏塔菲动态皮肤已上线喵，系好安全带一起出发吧喵！", "#FF77BB"),
+        }
+        reply, color = skin_lines[skin]
+        intent = LLMIntentOutput(
+            reply=reply,
+            emotion=Emotion.HAPPY.value,
+            actions=["happy_dance"],
+            light={"mode": LightMode.BREATHE.value, "color": color, "brightness": 78},
+            expect_followup=False,
+            source=f"skin:{skin}",
+        )
+        return self._dispatch_intent(
+            intent, user_text=f"[切换皮肤: {skin}]", synthesize_audio=synthesize_audio, journal_category="skin"
+        )
+
+    def trigger_moku(self, synthesize_audio: bool = True) -> Dict[str, Any]:
+        with self._lock:
+            self.moku_count += 1
+            cnt = self.moku_count
+            skin = self.active_skin
+        if skin == "thanos":
+            reply = f"咚——消灭一半烦躁，功德加一！累计第 {cnt} 次。"
+        elif skin == "naiwa":
+            reply = f"啪啪拍肚皮，哈哈哈哈功德加一！累计第 {cnt} 次。"
+        elif skin == "taffy":
+            reply = f"咚——敲敲木鱼关注塔菲喵，功德加一！累计第 {cnt} 次。"
+        else:
+            reply = f"咚——功德加一，堵车不堵心！累计第 {cnt} 次。"
+        intent = LLMIntentOutput(
+            reply=reply,
+            emotion=Emotion.MOKU.value,
+            actions=["nod"],
+            light={"mode": LightMode.BREATHE.value, "color": "#FFD166", "brightness": 72},
+            expect_followup=False,
+            source="fun:moku",
+        )
+        return self._dispatch_intent(
+            intent, user_text=f"[敲木鱼 · 功德+{cnt}]", synthesize_audio=synthesize_audio, journal_category="fun"
+        )
+
+    def trigger_drowsy(self, synthesize_audio: bool = True) -> Dict[str, Any]:
+        intent = LLMIntentOutput(
+            reply="别打瞌睡啦，醒醒！我已点亮冰蓝提神灯，前方服务区可以停下来洗把脸哦！",
+            emotion=Emotion.DROWSY.value,
+            actions=["shake_head"],
+            light={"mode": LightMode.BLINK.value, "color": "#00E5FF", "brightness": 85, "period_ms": 300},
+            expect_followup=True,
+            source="safety:drowsy",
+        )
+        return self._dispatch_intent(
+            intent, user_text="[长途防困醒醒提醒]", synthesize_audio=synthesize_audio, journal_category="safety"
+        )
+
     # ===== 4. 唤醒、对话与多模态视觉主入口 =====
 
     def handle_wake(self, trigger: str = "voice", synthesize_audio: bool = True) -> Dict[str, Any]:
@@ -634,6 +710,18 @@ class InteractionOrchestrator:
                 return self.approve_muse_task(method="voice", synthesize_audio=synthesize_audio)
             if any(w in cleaned for w in _MUSE_CANCEL_WORDS):
                 return self.cancel_muse_task(synthesize_audio=synthesize_audio)
+
+        # 0.5 语音快捷换皮肤（团子/灭霸/奶蛙/塔菲）与敲木鱼解压
+        if any(w in cleaned for w in ("换灭霸", "灭霸皮肤", "切换灭霸", "变灭霸")):
+            return self.set_skin("thanos", synthesize_audio=synthesize_audio)
+        if any(w in cleaned for w in ("换奶蛙", "奶蛙皮肤", "切换奶蛙", "变奶蛙")):
+            return self.set_skin("naiwa", synthesize_audio=synthesize_audio)
+        if any(w in cleaned for w in ("换塔菲", "塔菲皮肤", "切换塔菲", "永雏塔菲")):
+            return self.set_skin("taffy", synthesize_audio=synthesize_audio)
+        if any(w in cleaned for w in ("换团子", "团子皮肤", "换回团子", "原版皮肤")):
+            return self.set_skin("tuanzi", synthesize_audio=synthesize_audio)
+        if any(w in cleaned for w in ("敲木鱼", "敲个木鱼", "功德加一", "拍肚皮", "打响指")) and len(cleaned) <= 14:
+            return self.trigger_moku(synthesize_audio=synthesize_audio)
 
         # 1. 远距离突发路障专项扫描语音指令
         if any(k in cleaned for k in _HAZARD_VOICE_KEYWORDS):
@@ -887,6 +975,10 @@ class InteractionOrchestrator:
             self._last_reflex_ts[event_name] = now
             method = "挥手盲操" if event_name == "wave" else "顶部轻拍"
             return self.approve_muse_task(method=method, synthesize_audio=synthesize_audio)
+
+        # 成员5 状态表最高优先级守卫：障碍警告(OBSTACLE)期间，低优先级 touch/proximity 不得覆盖警报！
+        if self.active_hazard is not None and event_name in ("touch", "proximity"):
+            return None
 
         if event_name == "proximity":
             dist = int(data.get("distance_mm", 300))

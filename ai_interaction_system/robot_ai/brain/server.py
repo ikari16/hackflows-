@@ -260,6 +260,20 @@ class GX10BrainServer:
                     self._send_json(orch.trigger_demo_scene(scene, synthesize_audio=synth))
                     return
 
+                if path == "/api/v1/skin":
+                    self._send_json(
+                        orch.set_skin(str(body.get("skin", "tuanzi")), synthesize_audio=synth)
+                    )
+                    return
+
+                if path == "/api/v1/moku":
+                    self._send_json(orch.trigger_moku(synthesize_audio=synth))
+                    return
+
+                if path == "/api/v1/drowsy":
+                    self._send_json(orch.trigger_drowsy(synthesize_audio=synth))
+                    return
+
                 if path == "/api/v1/settings":
                     persist = bool(body.get("persist", True))
                     self._send_json(orch.update_settings(body, persist=persist))

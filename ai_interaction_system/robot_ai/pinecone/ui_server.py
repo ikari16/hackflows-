@@ -14,11 +14,64 @@ import urllib.error
 import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Optional
 
 from robot_ai.net_utils import urlopen_smart
 
 logger = logging.getLogger(__name__)
+
+_ASSETS_DIR = Path(__file__).resolve().parent.parent.parent / "assets"
+
+_TUANZI_LIVE_SYNC_SNIPPET = r"""
+  /* === StarCone Live AI Backend Bridge (auto-injected) === */
+  (function startStarConeLiveSync() {
+    let _lastSkin = "";
+    let _lastState = "";
+    let _lastMoku = -1;
+    async function _syncFromStarCone() {
+      try {
+        const res = await fetch("/api/v1/state");
+        const data = await res.json();
+        const ui = data && data.ui_state;
+        if (!ui) return;
+        if (ui.active_skin && ui.active_skin !== _lastSkin) {
+          _lastSkin = ui.active_skin;
+          if (typeof applySkin === "function") applySkin(ui.active_skin);
+        }
+        const st = ui.tuanzi_state || "idle";
+        if (st !== _lastState) {
+          _lastState = st;
+          if (typeof face !== "undefined" && typeof face.setState === "function") {
+            face.setState(st);
+          }
+        }
+        if (typeof ui.moku_count === "number" && _lastMoku !== -1 && ui.moku_count > _lastMoku) {
+          if (typeof face !== "undefined" && typeof face.taffyTap === "function" && face.skin === "taffy") {
+            face.taffyTap();
+          }
+        }
+        _lastMoku = typeof ui.moku_count === "number" ? ui.moku_count : _lastMoku;
+      } catch (e) {}
+    }
+    setInterval(_syncFromStarCone, 350);
+    _syncFromStarCone();
+  })();
+"""
+
+
+def _load_tuanzi_live_html() -> Optional[bytes]:
+    src = _ASSETS_DIR / "tuanzi_face.html"
+    if not src.exists():
+        return None
+    raw = src.read_text(encoding="utf-8")
+    anchor = "})();\n\n</script>"
+    if anchor in raw:
+        raw = raw.replace(anchor, _TUANZI_LIVE_SYNC_SNIPPET + "\n" + anchor, 1)
+    elif "})();" in raw:
+        idx = raw.rfind("})();")
+        raw = raw[:idx] + _TUANZI_LIVE_SYNC_SNIPPET + "\n" + raw[idx:]
+    return raw.encode("utf-8")
 
 # ===== 页面 1：/face 松果触摸屏纯净全屏萌脸 =====
 FACE_HTML = r"""<!DOCTYPE html>
@@ -140,6 +193,7 @@ FACE_HTML = r"""<!DOCTYPE html>
       <span class="pill nav-pill" id="navPill" style="display:none;"></span>
     </div>
     <div style="display:flex;gap:6px;">
+      <a class="pill" href="/tuanzi">四皮肤动态屏</a>
       <a class="pill" href="/settings">设置/清单</a>
       <a class="pill" href="/journal">手账</a>
       <a class="pill" href="/director">遥控</a>
@@ -538,6 +592,7 @@ DIRECTOR_HTML = r"""<!DOCTYPE html>
   <div class="nav">
     <h1 style="font-size:18px;">星果 · 路演导演遥控与全能力演示台</h1>
     <div style="display:flex;gap:8px;">
+      <a href="/tuanzi">四皮肤动态屏</a>
       <a href="/face">纯享副驾屏</a>
       <a href="/settings">设置/清单</a>
       <a href="/journal">出行手账</a>
@@ -590,6 +645,14 @@ DIRECTOR_HTML = r"""<!DOCTYPE html>
       <button onclick="sensor('rough_bump', {roll:40, shake:true})">减速带颠簸</button>
       <button onclick="demo('intro')">剧本: 评委开场</button>
       <button onclick="demo('comfort')">剧本: 堵车落日橙安慰</button>
+    </div>
+    <div class="btns" style="margin-top:8px;">
+      <button onclick="post('/api/v1/skin', {skin:'tuanzi', synthesize_audio:true})">⚪ 皮肤: 团子原版</button>
+      <button onclick="post('/api/v1/skin', {skin:'thanos', synthesize_audio:true})">🟣 皮肤: 紫金灭霸</button>
+      <button onclick="post('/api/v1/skin', {skin:'naiwa', synthesize_audio:true})">🟡 皮肤: 抽象奶蛙</button>
+      <button onclick="post('/api/v1/skin', {skin:'taffy', synthesize_audio:true})">🩷 皮肤: 永雏塔菲</button>
+      <button class="ok" onclick="post('/api/v1/moku', {synthesize_audio:true})">🪵 敲木鱼 (功德+1)</button>
+      <button class="danger" onclick="post('/api/v1/drowsy', {synthesize_audio:true})">⚡ 长途防困 (醒醒!)</button>
     </div>
     <div class="slider-row">
       <span>过弯倾角模拟 (≥16° 进入高负荷门控): <strong id="rollVal">0°</strong></span>
@@ -727,10 +790,12 @@ class PineconeUIServer:
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         brain_url = self.brain_url
+        tuanzi_bytes = _load_tuanzi_live_html()
         pages = {
             "/": FACE_HTML.encode("utf-8"),
             "/index.html": FACE_HTML.encode("utf-8"),
             "/face": FACE_HTML.encode("utf-8"),
+            "/tuanzi": tuanzi_bytes if tuanzi_bytes is not None else FACE_HTML.encode("utf-8"),
             "/settings": SETTINGS_HTML.encode("utf-8"),
             "/director": DIRECTOR_HTML.encode("utf-8"),
             "/journal": JOURNAL_HTML.encode("utf-8"),
@@ -784,6 +849,19 @@ class PineconeUIServer:
                     self.end_headers()
                     self.wfile.write(raw)
                     return
+                if self.path.startswith("/assets/skins/"):
+                    rel = self.path.split("/assets/skins/", 1)[1]
+                    parts = [p for p in Path(rel).parts if p not in ("..", ".")]
+                    if len(parts) == 2:
+                        target = _ASSETS_DIR / "skins" / parts[0] / parts[1]
+                        if target.exists() and target.is_file():
+                            raw = target.read_bytes()
+                            self.send_response(HTTPStatus.OK)
+                            self.send_header("Content-Type", "image/png")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+                            return
                 if self.path == "/api/ui_state":
                     self._proxy("GET", "/api/v1/state")
                     return

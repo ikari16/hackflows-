@@ -283,19 +283,46 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         self.assertEqual(p_cfg["vision_model"], "MiniCPM-V-4.7-35B-A3B")
 
     def test_o5_harness_custom_http_tools_and_dynamic_proxy(self) -> None:
-        """验证松果 CAM O5 Harness 7 个自定义 HTTP 工具及 /v1/chat/completions 透明后台模型代理."""
+        """验证松果 CAM O5 Harness 8 个自定义 HTTP 工具、四皮肤切换、木鱼/防困、障碍优先级保护及 /tuanzi 实时同步页."""
         tools_meta = self._ui_get_json("/api/v1/harness/tools")
-        self.assertEqual(len(tools_meta["http"]), 7)
+        self.assertEqual(len(tools_meta["http"]), 8)
 
-        # 1. 前台 MiniCPM-o 5 看到滑坡立刻触发 report_distant_hazard
+        # 1. 前台 MiniCPM-o 5 看到滑坡立刻触发 report_distant_hazard -> OBSTACLE 最高优先级锁定
         hz_tool = self._ui_post_json(
             "/api/v1/harness/tool/report_distant_hazard",
             {"hazard": "landslide", "detail": "前方弯道出现山体滑坡，请立刻减速！"},
         )
         self.assertTrue(hz_tool["ok"])
         self.assertEqual(self.esp_sim.get_simulator_state()["light_mode"], "alert_hazard")
+        st_hz = self._ui_get_json("/api/v1/state")["ui_state"]
+        self.assertEqual(st_hz["tuanzi_state"], "obstacle")
+        self.assertEqual(st_hz["esp_face_cmd"], "OBSTACLE")
 
-        # 2. 前台调用 control_cabin_light + record_offcar_item + trigger_engine_off_reminder
+        # 障碍警报期间低优先级 touch 摸头不得覆盖警报
+        blocked = self._ui_post_json(
+            "/api/v1/sensor/event",
+            {"type": "event", "event": "touch", "data": {"pressed": True}, "synthesize_audio": False},
+        )
+        self.assertFalse(blocked.get("triggered", True))
+        self.orch.active_hazard = None
+
+        # 2. 四皮肤语音/工具切换 + 敲木鱼功德+1 + 防困醒醒
+        skin_res = self._ui_post_json(
+            "/api/v1/harness/tool/switch_skin_or_fun_mode", {"skin": "thanos"}
+        )
+        self.assertTrue(skin_res["ok"])
+        self.assertEqual(self._ui_get_json("/api/v1/state")["ui_state"]["active_skin"], "thanos")
+
+        moku_res = self._ui_post_json("/api/v1/moku", {"synthesize_audio": False})
+        self.assertEqual(moku_res["ui_state"]["tuanzi_state"], "moku")
+        self.assertEqual(moku_res["ui_state"]["esp_face_cmd"], "MOKU")
+        self.assertEqual(moku_res["ui_state"]["moku_count"], 1)
+
+        drowsy_res = self._ui_post_json("/api/v1/drowsy", {"synthesize_audio": False})
+        self.assertEqual(drowsy_res["ui_state"]["tuanzi_state"], "drowsy")
+        self.assertEqual(drowsy_res["ui_state"]["esp_face_cmd"], "DROWSY")
+
+        # 3. 控灯 + 隐式下车防遗忘 + 熄火提醒
         light_res = self._ui_post_json(
             "/api/v1/harness/tool/control_cabin_light",
             {"mode": "breathe", "color": "落日橙", "brightness": 65},
@@ -312,13 +339,23 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         park_res = self._ui_post_json("/api/v1/harness/tool/trigger_engine_off_reminder", {})
         self.assertIn("后备箱的伴手礼", park_res["spoken_reply"])
 
-        # 3. 后台委派动态模型透明代理（离线态也返回标准 OpenAI 格式，确保 O5 Harness 绝不报错）
+        # 4. 后台委派动态模型透明代理
         proxy_res = self._ui_post_json(
             "/v1/chat/completions",
             {"model": "starcone-active", "messages": [{"role": "user", "content": "测试"}]},
         )
         self.assertIn("choices", proxy_res)
         self.assertTrue(proxy_res["choices"][0]["message"]["content"])
+
+        # 5. 验证成员5真实四皮肤网页 /tuanzi（已注入实时同步桥）及 240x320 PNG 资产可读
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}/tuanzi", timeout=5.0) as r:
+            html = r.read().decode("utf-8")
+            self.assertIn("startStarConeLiveSync", html)
+            self.assertIn("applySkin", html)
+        with urlopen_smart(
+            f"http://127.0.0.1:{self.ui_port}/assets/skins/thanos/obstacle.png", timeout=5.0
+        ) as r:
+            self.assertEqual(r.read()[:4], b"\x89PNG")
 
 
 if __name__ == "__main__":

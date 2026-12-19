@@ -36,6 +36,49 @@ class Emotion(str, Enum):
     SLEEPY = "sleepy"
     SURPRISED = "surprised"
     ALERT = "alert"
+    OBSTACLE = "obstacle"
+    DROWSY = "drowsy"
+    MOKU = "moku"
+    SAD = "sad"
+    LOVE = "love"
+    CONFUSED = "confused"
+
+
+VALID_SKINS = ("tuanzi", "thanos", "naiwa", "taffy")
+
+
+def resolve_tuanzi_and_esp_face(state: str, emotion: str) -> tuple[str, str]:
+    """将后端状态与情绪精确映射为成员5的 17 态 ID (tuanzi_state) 及 7 态 ESP32 指令 (esp_face_cmd)."""
+    emo = (emotion or "neutral").strip().lower()
+    st = (state or "IDLE").strip().upper()
+
+    if emo in ("obstacle", "alert") or st == "ALERT":
+        return "obstacle", "OBSTACLE"
+    if emo == "drowsy":
+        return "drowsy", "DROWSY"
+    if emo == "moku":
+        return "moku", "MOKU"
+    if emo == "shy":
+        return "shy", "TOUCHED"
+    if emo in ("happy", "proud", "love"):
+        return ("love" if emo == "love" else "happy"), "HAPPY"
+    if emo in ("thinking", "curious", "confused") or st == "THINKING":
+        return ("confused" if emo == "confused" else "thinking"), "THINK"
+    if emo == "sleepy" or st == "SLEEP":
+        return "sleeping", "IDLE"
+    if emo == "dizzy" or st == "ERROR":
+        return "error", "OBSTACLE"
+    if emo == "surprised":
+        return "surprised", "HAPPY"
+    if emo == "sad":
+        return "sad", "IDLE"
+    if st == "LISTENING":
+        return "listening", "IDLE"
+    if st == "SPEAKING":
+        return "speaking", "HAPPY"
+    if st == "BOOTING":
+        return "boot", "IDLE"
+    return "idle", "IDLE"
 
 
 class LightMode(str, Enum):
@@ -105,7 +148,9 @@ class Esp32CommandFrame:
     light: Optional[LightCommand] = None
     state: str = RobotState.IDLE.value
     emotion: str = Emotion.NEUTRAL.value
-    buzzer: Optional[str] = None  # "wake" | "alert" | "snap" | None
+    face_cmd: str = "IDLE"  # 对齐成员5 7态表: IDLE/THINK/HAPPY/TOUCHED/MOKU/OBSTACLE/DROWSY
+    skin: str = "tuanzi"
+    buzzer: Optional[str] = None  # "wake" | "alert" | "hazard" | "snap" | "remind" | "moku" | None
     v: int = 2
 
     def to_dict(self) -> Dict[str, Any]:
@@ -116,6 +161,7 @@ class Esp32CommandFrame:
                 "type": "stop",
                 "state": RobotState.IDLE.value,
                 "emotion": Emotion.NEUTRAL.value,
+                "face_cmd": "IDLE",
             }
         return {
             "v": self.v,
@@ -123,6 +169,8 @@ class Esp32CommandFrame:
             "type": self.type,
             "state": self.state,
             "emotion": self.emotion,
+            "face_cmd": self.face_cmd,
+            "skin": self.skin,
             "light": self.light.to_dict() if self.light else None,
             "buzzer": self.buzzer,
         }
@@ -208,6 +256,10 @@ class UIStateFrame:
     pending_muse: Optional[Dict[str, Any]] = None
     active_hazard: Optional[Dict[str, Any]] = None
     active_nav: Optional[Dict[str, Any]] = None
+    active_skin: str = "tuanzi"
+    tuanzi_state: str = "idle"
+    esp_face_cmd: str = "IDLE"
+    moku_count: int = 0
     timestamp: float = field(default_factory=time.time)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -236,5 +288,9 @@ class UIStateFrame:
             "pending_muse": self.pending_muse,
             "active_hazard": self.active_hazard,
             "active_nav": self.active_nav,
+            "active_skin": self.active_skin,
+            "tuanzi_state": self.tuanzi_state,
+            "esp_face_cmd": self.esp_face_cmd,
+            "moku_count": self.moku_count,
             "timestamp": self.timestamp,
         }

@@ -83,11 +83,11 @@ class FastRuleMatcher:
             light = {"mode": LightMode.BREATHE.value, "color": "落日橙", "brightness": 28}
             reply_parts.append("已切换夜间柔和护眼氛围灯")
             emotion = Emotion.SHY.value
-        elif any(w in cleaned for w in ("提神模式", "防困模式", "精神一点")):
+        elif any(w in cleaned for w in ("提神模式", "防困模式", "防困提醒", "精神一点", "好困", "犯困", "打瞌睡")):
             light = {"mode": LightMode.BLINK.value, "color": "冰蓝", "brightness": 85}
             actions.append("shake_head")
-            reply_parts.append("冰蓝提神灯已点亮，老司机打起精神来")
-            emotion = Emotion.ALERT.value
+            reply_parts.append("别打瞌睡啦，醒醒！冰蓝提神灯已点亮")
+            emotion = Emotion.DROWSY.value
         else:
             matched_color: Optional[str] = None
             for cname in sorted(COLOR_MAP.keys(), key=len, reverse=True):
