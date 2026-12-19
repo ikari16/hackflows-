@@ -28,10 +28,10 @@
 - **O5 Harness 8 工具桥接与配置生成**：
   - [harness_bridge.py](../ai_interaction_system/robot_ai/pinecone/harness_bridge.py) & [setup_pineacam_o5.py](../ai_interaction_system/scripts/setup_pineacam_o5.py)：注入 8 个车载自定义工具 + 播报防自打断门控（`micGateWhilePlaying` / `residualEchoGuard` / `nearAgc: false`）。
 
-### 3. 多端 Web 控制台与成员5视觉交付集成
+### 3. 多端 Web 控制台与表情动作视觉交付集成
 - [debug_hub_html.py](../ai_interaction_system/robot_ai/pinecone/debug_hub_html.py)（`/debug`）：哑光工业风集成控制台（电脑左侧栏 + 手机底部 5 标签），集成实机画面监视器、实时硬件音量滑条、自定义唤醒词热重载、Muse 手机真机执行桥、车载场景演练与结构化事件日志。
-- [ui_server.py](../ai_interaction_system/robot_ai/pinecone/ui_server.py)：同源反代 6 页 Web UI（`/debug`、`/tuanzi`、`/face`、`/settings`、`/director`、`/journal`）及 `/assets/skins/*` 静态资源。
-- **成员5四皮肤交付包集成**：46 张 `240×320` PNG 精灵图 + `tuanzi_face.html`（已注入 350ms 实时状态同步脚本）。
+- [ui_server.py](../ai_interaction_system/robot_ai/pinecone/ui_server.py)：同源反代 7 页 Web UI（`/app`、`/debug`、`/tuanzi`、`/face`、`/settings`、`/director`、`/journal`）及 `/assets/skins/*` 静态资源。
+- **四皮肤表情动作交付包集成（`济宁下小雨` & `晴天`）**：46 张 `240×320` PNG 精灵图 + 动作交互 `tuanzi_face.html`（已注入 350ms 实时状态同步脚本）。
 
 ### 4. ESP32-S3 协议、GX10 微调模板与自动化测试
 - [schemas.py](../ai_interaction_system/robot_ai/protocol/schemas.py) & [esp32s3_protocol_demo.ino](../ai_interaction_system/firmware_reference/esp32s3_protocol_demo.ino)：V2 无云台 JSON Lines 协议（含 `face_cmd` 7 态、`skin`、`light`、`buzzer`、`telemetry`、`event`）。

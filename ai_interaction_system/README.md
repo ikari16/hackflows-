@@ -19,7 +19,7 @@
 | `robot_ai/pinecone/wake_words.py` | 自定义中文语音唤醒词管理 + 板端 20,888 汉字转 NPU 拼音编译 + 版本热更新 |
 | `robot_ai/pinecone/harness_bridge.py` | O5 Harness 8 个自定义 HTTP 工具声明与分发逻辑 + `/v1/chat/completions` 代理 |
 | `robot_ai/pinecone/debug_hub_html.py` | 哑光工业风集成控制台（`/debug` & `/console`，桌面左侧栏 + 手机底部 5 标签 + Muse 手机桥） |
-| `robot_ai/pinecone/ui_server.py` | 6 页同源反代 Web UI 服务（`:8090`）+ 成员5四皮肤静态资源 `/assets/skins/*` |
+| `robot_ai/pinecone/ui_server.py` | 7 页同源反代 Web UI 服务（`:8090`，含 `/app` & `/debug`）+ `济宁下小雨` & `晴天` 四皮肤表情动作资源 `/assets/skins/*` |
 | `scripts/pineacam_face_display.py` | 松果 2.4 寸 `640×480` 思源黑体中文极简主屏（两行数据 + 单一控制入口）与二级控制台 |
 | `scripts/starcone_kws_worker.py` | AX630C NPU 7.2MB 离线拼音唤醒词子进程（默认「团子」） |
 | `scripts/starcone_voice_manager.py` | 唤醒词 ↔ O5 实时语音单进程独占调度器 + 叮咚/休眠提示音 |

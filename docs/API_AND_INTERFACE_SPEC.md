@@ -16,7 +16,7 @@
 | :--- | :--- | :--- |
 | `/app`、`/mobile` | **车主手机伴侣主控页（普通用户首选）**（4 大一键场景模式 + 实时 Muse 手机消息接收桥 + 后置真镜头实拍预览与巡检 + 音量/下车清单） | 手机主用 |
 | `/debug`、`/console` | **专业一体化调试台** | 电脑左侧栏 / 手机底部 5 标签自适应 |
-| `/tuanzi` | **成员5 四皮肤动态大屏**（实时同步后端状态与木鱼） | 展台大屏 / 电脑 / iPad |
+| `/tuanzi` | **四皮肤动态大屏**（`济宁下小雨` & `晴天` 表情动作包实时同步） | 展台大屏 / 电脑 / iPad |
 | `/settings` | **完整配置中心**（唤醒词 / 下车清单 / Webhook / 多模型商） | 手机 / 电脑 |
 | `/face` | **纯享拟人眼神副驾屏** | 备用全屏展示 |
 | `/director` | **导演快速遥控台** | 路演台下保底操控 |
@@ -104,7 +104,7 @@
 ```json
 {"v":2,"seq":12,"type":"cmd","state":"ALERT","emotion":"alert","face_cmd":"OBSTACLE","skin":"thanos","light":{"mode":"alert_hazard","rgb":[255,30,0],"brightness":85,"period_ms":220},"buzzer":"hazard"}
 ```
-- `face_cmd`（对齐成员5 7态表）：`IDLE` / `THINK` / `HAPPY` / `TOUCHED` / `MOKU` / `OBSTACLE` / `DROWSY`
+- `face_cmd`（对齐 `济宁下小雨` & `晴天` 7态表情动作表）：`IDLE` / `THINK` / `HAPPY` / `TOUCHED` / `MOKU` / `OBSTACLE` / `DROWSY`
 - `light.mode`：`off` / `solid` / `breathe` / `blink` / `rainbow` / `speaking` / `alert_brake` / `alert_hazard`
 - `buzzer`：`null` / `wake` / `snap` / `remind` / `alert` / `hazard` / `moku`
 

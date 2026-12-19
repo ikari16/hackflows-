@@ -78,7 +78,7 @@ flowchart LR
 传输层：松果 CAM ↔ ESP32-S3 **UART 串口 `115200 8N1`**（兼容局域网 TCP `:9000` 与软件模拟器 `--esp32 simulator`），单行紧凑 JSON + `\n`。
 
 ### 3.1 下行控制帧（松果 → ESP32-S3）
-已移除旧版 `gimbal` 舵机字段，新增成员5 7 态 `face_cmd`、`skin` 与 `buzzer`：
+已移除旧版 `gimbal` 舵机字段，新增 `济宁下小雨` 与 `晴天` 设计的 7 态 `face_cmd`、`skin` 与 `buzzer`：
 ```json
 {"v":2,"seq":12,"type":"cmd","state":"ALERT","emotion":"alert","face_cmd":"OBSTACLE","skin":"thanos","light":{"mode":"alert_hazard","rgb":[255,30,0],"brightness":85,"period_ms":220},"buzzer":"hazard"}
 ```

@@ -13,7 +13,7 @@
 | **松果 2.4 寸物理屏 UI** | ✅ 已真机跑通 | `640×480` 思源黑体中文极简主屏（纯黑背景 + 中央大表情 + 底部两行数据 + 右上单一 `控制` 入口）+ 二级哑光控制台 | 现场按实测微调字号与交互细节 |
 | **板端 NPU 离线语音唤醒词** | ✅ 已真机跑通 | 基于 `am_3332_192_int8.mud`（7.2MB）+ 20,888 汉字拼音库；**默认唤醒词「团子」**，支持任意中文词 0.5 秒热重载，旁人闲聊 0 误触发 | 现场人声实测微调阈值（`0.20~0.45`） |
 | **O5 Harness 语音对话 + 8 工具** | ✅ 已真机跑通 | 松果 1.1.12 官方 `o5-harness-rs`（MiniCPM-o 5）与 StarCone 8 个自定义 HTTP 工具打通，换肤/木鱼/控灯/记物品闭环已验证 | 优化连续多轮口语工具命中率 |
-| **成员5 四皮肤动态视觉联动** | ✅ 已真机跑通 | 团子 / 紫金灭霸 / 抽象奶蛙 / 永雏塔菲（46 张 PNG + `/tuanzi` 动态网页 + 2.4 寸屏实时同步），`OBSTACLE` 最高优先级锁定 + 持久木鱼态 | 与成员5联调演练最终展示节奏 |
+| **四皮肤表情与动作联动（济宁下小雨 & 晴天）** | ✅ 已真机跑通 | 团子 / 紫金灭霸 / 抽象奶蛙 / 永雏塔菲（46 张 PNG + `/tuanzi` 动态网页 + 2.4 寸屏实时同步），`OBSTACLE` 最高优先级锁定 + 持久木鱼态 | 与济宁下小雨、晴天联调最终展示节奏 |
 | **手机/电脑集成控制台 `/debug` & `/app`** | ✅ 已真机跑通 | `/app` 车主极简伴侣页（4 大一键场景模式 + 实时 Muse 手机消息接收桥）+ `/debug` 专业工业风调试台 | 现场手机扫码即可一键体验 |
 | **松果原厂桌面一键启动图标** | ✅ 已真机跑通 | `/maixapp/apps/starcone_copilot/`（「星果副驾」图标已注册进桌面，脱离电脑 SSH 一键点开，支持 `--autostart`） | — |
 | **松果硬件音量实时调节** | ✅ 已真机跑通 | 2.4 寸屏、`/app` & `/debug` 网页直接调用 ALSA `TX DIG GAIN`，零重启秒生效 | — |
@@ -41,7 +41,7 @@ hackflows-/
 ├── ai_interaction_system/                     # 【成员4 ik76】车端 AI 交互核心代码、板端脚本与测试
 │   ├── README.md                              # AI 子系统开发与板端运维手册
 │   ├── config/config.json                     # 多模型商预设（松果 MAP 优先）、传感器阈值与系统参数
-│   ├── assets/                                # 成员5 四皮肤 46 张 240x320 PNG + 实时同步版 tuanzi_face.html
+│   ├── assets/                                # 济宁下小雨 & 晴天 四皮肤表情动作资产（46 张 240x320 PNG + 实时同步版 tuanzi_face.html）
 │   ├── robot_ai/
 │   │   ├── brain/                             # fsm / server / llm_providers / hazard_detector / muse_agent / navigation / reminders / journal
 │   │   ├── pinecone/                          # wake_words(20888字转拼音) / harness_bridge(8工具) / debug_hub_html / ui_server / camera / board_env
@@ -60,9 +60,9 @@ hackflows-/
 │   ├── firmware_reference/esp32s3_protocol_demo.ino  # 给成员3的 ESP32-S3 V2 无云台可直接烧录参考固件
 │   ├── training/                              # 华硕 GX10 远距路障 MiniCPM-V LoRA 微调数据脚本与样例
 │   └── tests/test_end_to_end.py               # 10 项全链路单元与端到端自动化测试
-├── hardware/README.md                         # 【成员2 晴天】无云台车载外壳、后置镜头开孔与供电规范
+├── hardware/README.md                         # 【成员2 晴天】无云台车载外壳、供电规范 & 表情动作联合制作
 ├── firmware/README.md                         # 【成员3 北辰浅港】ESP32-S3 传感与灯环交接验收清单
-└── ui_and_pitch/                              # 【成员5 济宁下小雨】团子表情交付包、路演剧本与 PPT 素材指引
+└── ui_and_pitch/                              # 【济宁下小雨 & 晴天】团子四皮肤表情动作交付包、路演剧本与 PPT 视觉素材指引
 ```
 
 ---
@@ -96,7 +96,7 @@ ssh root@192.168.43.23 "bash /root/starcone/scripts/restore_launcher.sh"
 ### 3. 手机 / 电脑浏览器访问入口（同源反代 `/api/*`，局域网零跨域）
 - **车主极简手机伴侣页（日常与演示首选）**：`http://<松果IP>:8090/app`
 - **专业一体化调试台（手机/电脑自适应）**：`http://<松果IP>:8090/debug`（别名 `/console`）
-- **四皮肤动态大屏（成员5交付包实时同步）**：`http://<松果IP>:8090/tuanzi`
+- **四皮肤动态大屏（济宁下小雨 & 晴天表情动作包实时同步）**：`http://<松果IP>:8090/tuanzi`
 - **完整配置与唤醒词/下车清单管理**：`http://<松果IP>:8090/settings`
 - **纯享副驾大眼睛屏**：`http://<松果IP>:8090/face`
 - **导演遥控台**：`http://<松果IP>:8090/director`

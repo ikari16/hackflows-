@@ -10,10 +10,10 @@
 | 成员 | 角色 | 核心交付物 | 专属工作目录 |
 | :--- | :--- | :--- | :--- |
 | **成员1 `stefan`** | 总架构师 & 整机集成 | 局域网/热点固定 IP、模块联调验收、30 分钟烤机、答辩节奏把控 | [docs/](../docs/) |
-| **成员2 `晴天`** | 硬件本体、外观与供电 | 无云台防滑车载固定外壳、背面后置镜头无遮挡开孔、WS2812 柔光灯环位、稳定 5V 供电 | [hardware/](../hardware/README.md) |
-| **成员3 `北辰浅港`** | ESP32-S3 传感与灯效 | 烧录无云台 V2 固件：WS2812（含红黄路障爆闪）、MPU6050、VL53L0X（迎宾/挥手）、触摸、可选 ACC 熄火 | [firmware/](../firmware/README.md) |
+| **成员2 `晴天`** | 硬件本体、外观供电 & 表情动作联合制作 | 无云台防滑车载固定外壳、背面后置镜头无遮挡开孔、WS2812 柔光灯环位、稳定 5V 供电；与 `济宁下小雨` 共同完成四皮肤表情与动作设计 | [hardware/](../hardware/README.md) & [ui_and_pitch/](../ui_and_pitch/README.md) |
+| **成员3 `北辰浅港`** | ESP32-S3 传感与灯效 | 烧录无云台 V2 固件：WS2812（含红黄路障爆闪）、MPU6050/MPU6500、VL53L0X（迎宾/挥手）、触摸、可选 KY-037 与 ACC 熄火 | [firmware/](../firmware/README.md) |
 | **成员4 `ik76`** | AI 交互系统、产品差异化、BOM 与专利布局 | **产品差异化构想 + 低成本 BOM 测算 + 3+1 专利护城河白皮书**；松果真机完整系统（NPU「团子」唤醒 + O5 8 工具 + 2.4 寸极简屏 + 桌面图标 + 后置真镜头路障巡检 + `/app` 车主伴侣页 & `/debug` 控制台 + 导航/Muse 手机桥 + GX10 微调方案） | [ai_interaction_system/](../ai_interaction_system/README.md) & [PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md) |
-| **成员5 `济宁下小雨`** | 屏幕表情 UI、PPT 制作与现场演示 | 团子四皮肤交付包（已集成上板）、基于 `ik76` 输出的产品/BOM/专利文档完成 PPT 视觉排版、一镜到底保底视频、手机端遥控配合演练 | [ui_and_pitch/](../ui_and_pitch/README.md) |
+| **成员5 `济宁下小雨`** | 表情动作联合制作、PPT 视觉排版与现场演示 | 与 `晴天` 共同完成团子四皮肤表情动作交付包（已集成上板）、基于 `ik76` 输出的产品/BOM/专利文档完成 PPT 视觉排版、一镜到底保底视频、手机端遥控配合演练 | [ui_and_pitch/](../ui_and_pitch/README.md) |
 
 ---
 
@@ -40,16 +40,16 @@
 ### 3. 交接给 成员3 `北辰浅港`（ESP32-S3 底层固件）
 - **我已交付给你**：
   - 可直接编译烧录的 V2 无云台参考固件：[esp32s3_protocol_demo.ino](../ai_interaction_system/firmware_reference/esp32s3_protocol_demo.ino)（已内置 JSON Lines V2 收发、亮度保护与 `alert_hazard` 红黄爆闪）。
-  - 完整字段契约：[API_AND_INTERFACE_SPEC.md § 四](./API_AND_INTERFACE_SPEC.md#四-esp32-s3-串口通信协议json-lines-v2115200-8n1)（含成员5 的 7 态 `face_cmd`：`IDLE/THINK/HAPPY/TOUCHED/MOKU/OBSTACLE/DROWSY`）。
+  - 完整字段契约：[API_AND_INTERFACE_SPEC.md § 四](./API_AND_INTERFACE_SPEC.md#四-esp32-s3-串口通信协议json-lines-v2115200-8n1)（含 `济宁下小雨` 与 `晴天` 设计的 7 态 `face_cmd`：`IDLE/THINK/HAPPY/TOUCHED/MOKU/OBSTACLE/DROWSY`）。
 - **明天到货后的 5 分钟联调步骤**：
   1. 烧录固件后将 ESP32-S3 通过 USB 串口线接到松果（或 UART 引脚直连，波特率 `115200 8N1`）。
   2. 在松果端将 `run_tuanzi_on_board.sh` 中 `--esp32 simulator` 改为 `--esp32 serial --serial-port /dev/ttyUSB0`（按 `ls /dev/tty*` 实际设备名调整）。
   3. 用电脑打开 `http://<松果IP>:8090/debug` → 依次点「山体滑坡预警（验红黄爆闪）」、「倾斜 ESP32（验高负荷状态变红）」、「挥手 `<150mm`（验 Muse 免视授权）」、「轻拍触摸（验摸头害羞）」。
 
-### 4. 交接给 成员5 `济宁下小雨`（视觉 UI、PPT 与现场演示）
-- **我已交付给你**：
-  - 你交付的 **`团子-表情交付包-20261219.zip`（4 套皮肤 46 张 PNG + `tuanzi_face.html`）已 100% 集成并跑在真机上**：
-    - 松果 2.4 寸物理屏：极简纯黑主屏（中央纯净四皮肤表情 + 底部两行数据 + 右上单一 `控制` 入口），`OBSTACLE` 最高优先级锁定与 `MOKU` 持久敲木鱼均已严格按你的状态表实现。
+### 4. 交接给 成员5 `济宁下小雨` & 成员2 `晴天`（表情动作、PPT 视觉排版与现场演示）
+- **我已交付给你们**：
+  - 你们共同完成的 **`团子-表情交付包-20261219.zip`（4 套皮肤 46 张 PNG + 表情动作与 `tuanzi_face.html`）已 100% 集成并跑在真机上**：
+    - 松果 2.4 寸物理屏：极简纯黑主屏（中央纯净四皮肤表情 + 底部两行数据 + 右上单一 `控制` 入口），`OBSTACLE` 最高优先级锁定与 `MOKU` 持久敲木鱼均已严格按状态表实现。
     - 展台电脑/大屏：`http://<松果IP>:8090/tuanzi`（已自动注入实时同步桥，松果切皮肤/敲木鱼/报路障时大屏 350ms 内同步联动）。
   - 手机/电脑哑光工业风集成控制台：`http://<松果IP>:8090/debug`（比赛现场可单手拿手机作为无线总控兼保底遥控）。
   - 我已完成的产品差异化、BOM 与 3+1 专利白皮书（供你直接取用做 PPT 视觉排版）：[PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md)。
