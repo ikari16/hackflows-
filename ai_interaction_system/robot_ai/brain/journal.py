@@ -32,7 +32,14 @@ class TripJournal:
         self.snapshot_dir.mkdir(parents=True, exist_ok=True)
         fname = f"{int(time.time())}_{tag}_{uuid.uuid4().hex[:6]}.jpg"
         (self.snapshot_dir / fname).write_bytes(jpeg_bytes)
+        (self.snapshot_dir / "latest_road.jpg").write_bytes(jpeg_bytes)
         return fname
+
+    def save_latest_preview(self, jpeg_bytes: bytes) -> str:
+        """覆写最新实时前视预览帧（不累积历史文件，防止板端闪存膨胀）."""
+        self.snapshot_dir.mkdir(parents=True, exist_ok=True)
+        (self.snapshot_dir / "latest_road.jpg").write_bytes(jpeg_bytes)
+        return "latest_road.jpg"
 
     def get_snapshot_path(self, filename: str) -> Optional[Path]:
         safe_name = Path(filename).name

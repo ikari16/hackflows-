@@ -395,6 +395,7 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
     </div>
 
     <div class="sb-foot">
+      <a class="ext-link" href="/app"><span>车主手机伴侣页</span><span class="mono">↗</span></a>
       <a class="ext-link" href="/tuanzi"><span>四皮肤纯享大屏</span><span class="mono">↗</span></a>
       <a class="ext-link" href="/settings"><span>完整配置清单</span><span class="mono">↗</span></a>
       <a class="ext-link" href="/journal"><span>今日出行手账</span><span class="mono">↗</span></a>
@@ -410,6 +411,7 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="row" style="gap:10px;">
         <span style="font-size:12px;color:var(--text-2);"><span class="dot" id="mobDot"></span><span id="mobWake">喊「团子」</span></span>
+        <a href="/app" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 9px;border-radius:6px;">车主页</a>
         <a href="/tuanzi" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 9px;border-radius:6px;">大屏</a>
       </div>
     </header>
@@ -478,6 +480,16 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               </div>
             </div>
             <div class="sec-body">
+              <div>
+                <span class="lbl">一键驾驶场景模式</span>
+                <div class="wrap" id="sceneModeRow">
+                  <button class="sm" data-smode="highway_guard" onclick="applyMode('highway_guard')">长途护航</button>
+                  <button class="sm" data-smode="traffic_relax" onclick="applyMode('traffic_relax')">堵车解压</button>
+                  <button class="sm primary" data-smode="demo_booth" onclick="applyMode('demo_booth')">展厅演示</button>
+                  <button class="sm" data-smode="night_care" onclick="applyMode('night_care')">夜间护眼</button>
+                </div>
+              </div>
+
               <div>
                 <span class="lbl">形象切换</span>
                 <div class="skin-grid" id="skinGrid">
@@ -661,7 +673,28 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
       <div class="view" id="v-vehicle">
         <div class="section">
           <div class="sec-hd">
-            <span class="sec-title">远距非标突发路障预警（未收录导航的长尾风险）</span>
+            <span class="sec-title">松果后置真镜头前路预警（实拍推理 + 后台自动巡检）</span>
+            <span class="sec-note mono" id="vehPatrolBadge">巡检关闭</span>
+          </div>
+          <div class="sec-body">
+            <div class="row" style="flex-wrap:wrap;">
+              <button class="primary" id="vehRealScanBtn" onclick="realCameraScanVeh()">实拍扫描前路（真镜头）</button>
+              <button id="vehPatrolBtn" onclick="togglePatrolVeh()">开启自动巡检 (8s)</button>
+              <button class="sm ghost" onclick="refreshCamPreviewVeh()">仅刷新实拍图</button>
+              <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
+            </div>
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+              <img id="vehCamImg" src="" alt="后置实拍预览" style="display:none;width:210px;aspect-ratio:4/3;object-fit:cover;border-radius:8px;border:1px solid var(--line-strong);background:#000;" />
+              <div style="font-size:12.5px;color:var(--text-2);flex:1;min-width:180px;" id="vehCamMeta">
+                点击「实拍扫描前路」即可直接调用松果后置摄像头抓拍一帧，裁剪远景 ROI 并送入模型检测未标注路障。
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">远距非标突发路障快速演练（展台一键演示）</span>
             <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
           </div>
           <div class="sec-body">
@@ -781,7 +814,9 @@ let curSkin = "tuanzi";
 let curTuanziState = "idle";
 let curWakeStatus = "standby";
 let curPendingMuse = null;
+let curPatrolEnabled = false;
 let lastAvatarSrc = "";
+let lastVehSnap = "";
 
 document.getElementById("sbHost").textContent = location.hostname || "PineCam";
 
@@ -846,6 +881,32 @@ function updatePhoneBridge(task) {
 }
 
 function setSkin(skin) { doPost("/api/v1/skin", {skin, synthesize_audio:false}, "SKIN"); }
+function applyMode(mode) { doPost("/api/v1/mode", {mode, synthesize_audio:false}, "MODE"); }
+async function realCameraScanVeh() {
+  const b = document.getElementById("vehRealScanBtn");
+  b.textContent = "真镜头抓拍分析中..."; b.disabled = true;
+  try {
+    const data = await doPost("/api/v1/hazard/scan", {synthesize_audio:false}, "真镜头扫描");
+    const img = document.getElementById("vehCamImg");
+    const url = (data && data.snapshot_url) ? (data.snapshot_url + "?t=" + Date.now()) : ("/api/v1/camera/preview?t=" + Date.now());
+    img.src = url; img.style.display = "block";
+    if (data && data.hazard_result) {
+      const hr = data.hazard_result;
+      document.getElementById("vehCamMeta").textContent = `实拍结果：${hr.label_zh} · 耗时 ${hr.latency_ms}ms · 引擎 ${hr.engine} — ${hr.detail}`;
+    }
+  } finally {
+    b.textContent = "实拍扫描前路（真镜头）"; b.disabled = false;
+  }
+}
+function togglePatrolVeh() {
+  doPost("/api/v1/hazard/patrol", {enabled: !curPatrolEnabled, interval_sec: 8}, curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检");
+}
+function refreshCamPreviewVeh() {
+  const img = document.getElementById("vehCamImg");
+  img.src = "/api/v1/camera/preview?t=" + Date.now();
+  img.style.display = "block";
+  toast("已抓拍最新前视画面");
+}
 function knockMoku() {
   const m = document.getElementById("monScreen");
   m.classList.remove("bounce"); void m.offsetWidth; m.classList.add("bounce");
@@ -1053,6 +1114,25 @@ async function refreshState() {
     }
 
     document.querySelectorAll("#skinGrid .skin-btn").forEach(el => el.classList.toggle("active", el.dataset.skin === curSkin));
+    const am = data.active_mode || "demo_booth";
+    document.querySelectorAll("#sceneModeRow button").forEach(b => {
+      b.classList.toggle("primary", b.dataset.smode === am);
+    });
+    const pt = data.patrol || {};
+    curPatrolEnabled = Boolean(pt.enabled);
+    const pb = document.getElementById("vehPatrolBadge");
+    const pbtn = document.getElementById("vehPatrolBtn");
+    if (pb) pb.textContent = curPatrolEnabled ? `自动巡检中 (${pt.scan_count || 0}次)` : (pt.last_summary || "巡检关闭");
+    if (pbtn) {
+      pbtn.textContent = curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检 (8s)";
+      pbtn.className = curPatrolEnabled ? "ok" : "";
+    }
+    const snap = pt.last_snapshot_url || ui.last_snapshot_url || "";
+    if (snap && snap !== lastVehSnap) {
+      lastVehSnap = snap;
+      const vimg = document.getElementById("vehCamImg");
+      if (vimg) { vimg.src = snap + "?t=" + Date.now(); vimg.style.display = "block"; }
+    }
     if (data.wake_words) renderWake(data.wake_words);
 
     document.getElementById("museStateTxt").textContent = curPendingMuse ? `待授权：${curPendingMuse.title}` : "无待办事务";

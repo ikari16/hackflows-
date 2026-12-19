@@ -36,7 +36,9 @@
 ### 4. ESP32-S3 协议、GX10 微调模板与自动化测试
 - [schemas.py](../ai_interaction_system/robot_ai/protocol/schemas.py) & [esp32s3_protocol_demo.ino](../ai_interaction_system/firmware_reference/esp32s3_protocol_demo.ino)：V2 无云台 JSON Lines 协议（含 `face_cmd` 7 态、`skin`、`light`、`buzzer`、`telemetry`、`event`）。
 - [training/](../ai_interaction_system/training/README.md)：华硕 GX10 远距路障 `MiniCPM-V` LoRA 微调数据脚本与样例。
-- [test_end_to_end.py](../ai_interaction_system/tests/test_end_to_end.py)：10 项全链路单元与端到端自动化测试（`10/10 OK`，约 2 秒完成）。
+- [test_end_to_end.py](../ai_interaction_system/tests/test_end_to_end.py)：11 项全链路单元与端到端自动化测试（`11/11 OK`，约 2.6 秒完成）。
+- [mobile_app_html.py](../ai_interaction_system/robot_ai/pinecone/mobile_app_html.py)（`/app`）：车主手机伴侣页，内置 4 大一键场景模式、实时 Muse 手机消息接收桥（授权即叮咚提示 + `sms:` / 一键复制发微信 / 高德 / 美团 + Webhook）与后置实拍画面预览。
+- [install_pineacam_app.sh](../ai_interaction_system/scripts/install_pineacam_app.sh)：已实机注册松果原厂桌面应用图标 `/maixapp/apps/starcone_copilot/`（「星果副驾」`128x128` 图标），脱离电脑 SSH 一键点开启动。
 
 ---
 
@@ -63,16 +65,13 @@
 - [ ] **Step 1（15 分钟）· 打通真导航 + 真手机 Muse 推送**
   1. 在 [高德开放平台](https://lbs.amap.com/) 申请免费「Web 服务 Key」，填入 `/debug → Muse 手机联动 → 高德地图 Web Key` 保存，实测语音/文本「导航去西湖」「查附近加油站」拿到真实公里数与真实服务区名称。
   2. 在自己手机上装 **Bark**（iOS）或拉一个 **飞书/企微群机器人**（或安卓装 **MacroDroid**），把 Webhook 填入 `/debug → Muse 手机联动`，实测一次「起草发消息 → 点松果头像授权 → 手机真响铃弹窗」。
-- [ ] **Step 2（40 分钟 + GX10 微调）· 华硕 GX10 远距路障专项微调 & 打通后置镜头真实触发机制**
-  1. **华硕 GX10 模型微调**（详流程见 [`GX10_HAZARD_FINETUNE_GUIDE.md`](../ai_interaction_system/training/GX10_HAZARD_FINETUNE_GUIDE.md)）：
-     - 将 GX10 连到 Mac，收集并标注 6 类远距非标路障图片（山体滑坡、横倒树木、落石、深积水、临时施工、动物穿行）+ 正常道路负样本；
-     - 运行 `prepare_hazard_dataset.py` 做远景道路 ROI 预处理，在 GX10 上使用 LLaMA-Factory 对 `MiniCPM-V` 做 LoRA 专项微调并部署为 OpenAI 兼容服务（`/settings` 切至 `gx10_private` 即零改代码生效；进阶可同步导出松果 AX630C NPU 本地 `YOLO11n` `.axmodel` 快筛）。
-  2. **松果后置镜头真实触发接入**：利用 `starcone_voice_manager` 待机不占摄像头的优势，把后置镜头真实抓拍接入 `hazard_detector.py`（严格遵守 `cam.close()` 防 `AX_POOL` 重启），提供 **① 语音「团子，看看前面有没有危险」② 2.4 寸屏 / `/debug` 手动「真镜头扫描」③ 可选每 6 秒低频自动前路巡检** 三种触发方式；用滑坡/倒树实拍图对准后置镜头跑通 **100% 真实视觉报警**！
+- [x] **Step 2（代码与板端已落地，待连 GX10 微调）· 松果后置真镜头前路巡检已实机打通**（`640×480` 子进程主线程安全抓拍 + 8 秒可选巡检 + `/api/v1/camera/preview`；接下来连 GX10 完成微调或填 MAP 个人 API Key 即可上线真实滑坡/倒树视觉识别，详见 [`GX10_HAZARD_FINETUNE_GUIDE.md`](../ai_interaction_system/training/GX10_HAZARD_FINETUNE_GUIDE.md)）
 - [ ] **Step 3（25 分钟）· 实机语音唤醒与 5 大指令真声回归调优**
   1. 实机喊 10 次「团子 / 你好团子」，查看 `/tmp/voice_manager.log` 里 NPU 实际得分，把默认 `threshold` 锁定在最舒服的甜点值。
   2. 唤醒后实口测 5 条核心指令（换灭霸、敲木鱼、记后备箱物品、查加油站、Muse 发消息），微调 `O5_COPILOT_TASK_PROMPT` 保证一次命中。
-- [ ] **Step 4（20 分钟）· 注册松果桌面一键启动图标（脱离电脑 SSH 依赖）**
-  1. 按官方规范在 `/maixapp/apps/starcone_copilot/` 建桌面应用并刷新 `gen_app_info.py`，以后松果开机后直接在小屏桌面点「星果副驾」图标即启动，彻底摆脱命令行。
+- [x] **Step 4（已实机完成）· 注册松果桌面一键启动图标 + 车主手机页 `/app` + 4 大一键场景模式**
+  1. 已在松果板端安装 `/maixapp/apps/starcone_copilot/`（「星果副驾」图标）并刷新 `gen_app_info.py`（支持 `--autostart` 开机自启）。
+  2. 已上线 `/app` 车主极简手机伴侣页与 4 大一键驾驶场景模式（长途护航 / 堵车解压 / 展厅演示 / 夜间护眼）。
 
 ### 阶段二 · 明天上午（ESP32-S3 + MPU6500 + KY-037 到货即插即用，预计 1.5 小时）
 

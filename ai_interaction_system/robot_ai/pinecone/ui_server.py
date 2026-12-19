@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from robot_ai.net_utils import urlopen_smart
 from robot_ai.pinecone.debug_hub_html import DEBUG_HUB_HTML
+from robot_ai.pinecone.mobile_app_html import MOBILE_APP_HTML
 
 logger = logging.getLogger(__name__)
 
@@ -965,6 +966,8 @@ class PineconeUIServer:
             "/tuanzi": tuanzi_bytes if tuanzi_bytes is not None else FACE_HTML.encode("utf-8"),
             "/debug": DEBUG_HUB_HTML.encode("utf-8"),
             "/console": DEBUG_HUB_HTML.encode("utf-8"),
+            "/app": MOBILE_APP_HTML.encode("utf-8"),
+            "/mobile": MOBILE_APP_HTML.encode("utf-8"),
             "/settings": SETTINGS_HTML.encode("utf-8"),
             "/director": DIRECTOR_HTML.encode("utf-8"),
             "/journal": JOURNAL_HTML.encode("utf-8"),

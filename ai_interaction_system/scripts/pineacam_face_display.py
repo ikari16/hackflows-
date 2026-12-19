@@ -171,6 +171,8 @@ class _StatePoller:
                 "last_triggered_word": "",
             },
         }
+        self.patrol_state: dict = {"enabled": False, "scan_count": 0, "last_summary": ""}
+        self.active_mode: str = "demo_booth"
         self.volume_pct: int = 80
         self._optimistic_until: float = 0.0
         self._vol_hold_until: float = 0.0
@@ -185,10 +187,16 @@ class _StatePoller:
                     data = json.loads(resp.read().decode("utf-8"))
                     ui = data.get("ui_state")
                     wk = data.get("wake_words")
+                    pt = data.get("patrol")
+                    am = data.get("active_mode")
                     now = time.monotonic()
                     with self._lock:
                         if isinstance(wk, dict):
                             self.wake_state = wk
+                        if isinstance(pt, dict):
+                            self.patrol_state = pt
+                        if isinstance(am, str) and am:
+                            self.active_mode = am
                         if isinstance(ui, dict):
                             if now >= self._optimistic_until:
                                 self.ui_state = ui
@@ -232,9 +240,15 @@ class _StatePoller:
         _post_json_async(self.api_base, "/api/v1/hardware/volume", {"volume": val})
         return val
 
-    def get(self) -> Tuple[dict, dict, int]:
+    def get(self) -> Tuple[dict, dict, int, dict, str]:
         with self._lock:
-            return dict(self.ui_state), dict(self.wake_state), int(self.volume_pct)
+            return (
+                dict(self.ui_state),
+                dict(self.wake_state),
+                int(self.volume_pct),
+                dict(self.patrol_state),
+                str(self.active_mode),
+            )
 
 
 def _in_rect(x: int, y: int, rect: Tuple[int, int, int, int]) -> bool:
@@ -364,13 +378,13 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     T0_THR_STR = (316, 404, 140, 48)
     T0_RESET = (472, 404, 148, 48)
 
-    # 二级页签 1：车载功能
-    T1_LAND = (20, 82, 192, 92)
-    T1_TREE = (224, 82, 192, 92)
-    T1_PARK = (428, 82, 192, 92)
-    T1_MUSE = (20, 188, 192, 92)
-    T1_NAV = (224, 188, 192, 92)
-    T1_DROWSY = (428, 188, 192, 92)
+    # 二级页签 1：车载功能（真镜头扫描 + 巡检开关 + 演练 + 下车清单 + Muse + 导航）
+    T1_REAL_SCAN = (20, 82, 192, 92)
+    T1_PATROL = (224, 82, 192, 92)
+    T1_LAND = (428, 82, 192, 92)
+    T1_PARK = (20, 188, 192, 92)
+    T1_MUSE = (224, 188, 192, 92)
+    T1_NAV = (428, 188, 192, 92)
 
     T1_L_ORA = (20, 312, 112, 52)
     T1_L_BLU = (142, 312, 112, 52)
@@ -378,17 +392,23 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     T1_L_OFF = (386, 312, 112, 52)
     T1_CLEAR = (508, 312, 112, 52)
 
-    # 二级页签 2：形象系统
+    # 二级页签 2：形象与模式
     T2_SKINS = [
-        ("tuanzi", (20, 86, 142, 96)),
-        ("thanos", (173, 86, 142, 96)),
-        ("naiwa", (326, 86, 142, 96)),
-        ("taffy", (479, 86, 141, 96)),
+        ("tuanzi", (20, 82, 142, 74)),
+        ("thanos", (173, 82, 142, 74)),
+        ("naiwa", (326, 82, 142, 74)),
+        ("taffy", (479, 82, 141, 74)),
     ]
-    T2_MOKU = (20, 206, 192, 74)
-    T2_NORMAL = (224, 206, 192, 74)
-    T2_RECONN = (428, 206, 192, 74)
-    T2_EXIT = (448, 392, 172, 56)
+    T2_MODES = [
+        ("highway_guard", "长途护航", (20, 180, 142, 58)),
+        ("traffic_relax", "堵车解压", (173, 180, 142, 58)),
+        ("demo_booth", "展厅演示", (326, 180, 142, 58)),
+        ("night_care", "夜间护眼", (479, 180, 141, 58)),
+    ]
+    T2_MOKU = (20, 254, 192, 62)
+    T2_NORMAL = (224, 254, 192, 62)
+    T2_RECONN = (428, 254, 192, 62)
+    T2_EXIT = (448, 398, 172, 52)
 
     sprite_cache: Dict[str, object] = {}
 
@@ -433,7 +453,9 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     try:
         while _running and not app.need_exit():
             now = time.monotonic()
-            ui, wk, vol_pct = poller.get()
+            ui, wk, vol_pct, pt_state, cur_mode = poller.get()
+            patrol_on = bool(pt_state.get("enabled", False))
+            patrol_cnt = int(pt_state.get("scan_count", 0))
             skin = str(ui.get("active_skin", "tuanzi"))
             t_state = str(ui.get("tuanzi_state", "idle"))
             hazard = ui.get("active_hazard")
@@ -577,15 +599,30 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                                     break
 
                     elif active_tab == 1:
-                        if _in_rect(tx, ty, T1_LAND):
+                        if _in_rect(tx, ty, T1_REAL_SCAN):
+                            _post_json_async(
+                                api_base,
+                                "/api/v1/hazard/scan",
+                                {"synthesize_audio": False},
+                                on_done=lambda d: show_msg(
+                                    f"前路实拍：{d.get('hazard_result', {}).get('label_zh', '扫描完成')}",
+                                    5.0,
+                                ),
+                            )
+                            show_msg("正在调用后置镜头实拍分析前路...")
+                            view_mode = "home"
+                        elif _in_rect(tx, ty, T1_PATROL):
+                            nxt_pt = not patrol_on
+                            _post_json_async(
+                                api_base,
+                                "/api/v1/hazard/patrol",
+                                {"enabled": nxt_pt, "interval_sec": 8},
+                            )
+                            show_msg("后置镜头自动巡检已开启 (每8秒)" if nxt_pt else "后置镜头自动巡检已关闭")
+                        elif _in_rect(tx, ty, T1_LAND):
                             poller.patch_optimistic(active_hazard={"hazard": "landslide", "label_zh": "山体滑坡"}, tuanzi_state="obstacle", hold_sec=1.0)
                             _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "landslide", "synthesize_audio": False})
                             show_msg("已触发远距山体滑坡高危预警", 5.0)
-                            view_mode = "home"
-                        elif _in_rect(tx, ty, T1_TREE):
-                            poller.patch_optimistic(active_hazard={"hazard": "fallen_tree", "label_zh": "路面倒树"}, tuanzi_state="obstacle", hold_sec=1.0)
-                            _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "fallen_tree", "synthesize_audio": False})
-                            show_msg("已触发前方路面倒树预警", 5.0)
                             view_mode = "home"
                         elif _in_rect(tx, ty, T1_PARK):
                             _post_json_async(
@@ -613,11 +650,6 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                                 on_done=lambda d: show_msg(d.get("spoken_reply", "已查询沿途服务区"), 6.0),
                             )
                             show_msg("正在查询最近服务区与加油站...")
-                        elif _in_rect(tx, ty, T1_DROWSY):
-                            poller.patch_optimistic(tuanzi_state="drowsy", hold_sec=1.0)
-                            _post_json_async(api_base, "/api/v1/drowsy", {"synthesize_audio": False})
-                            show_msg("防困醒醒提醒已开启", 4.5)
-                            view_mode = "home"
                         elif _in_rect(tx, ty, T1_L_ORA):
                             _post_json_async(api_base, "/api/v1/harness/tool/control_cabin_light", {"mode": "breathe", "color": "落日橙", "brightness": 72})
                             show_msg("氛围灯：落日橙")
@@ -636,16 +668,24 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                             show_msg("已清除所有路障警报")
 
                     elif active_tab == 2:
-                        hit_skin = False
+                        hit_t2 = False
                         for sid, rect in T2_SKINS:
                             if _in_rect(tx, ty, rect):
-                                hit_skin = True
+                                hit_t2 = True
                                 poller.patch_optimistic(active_skin=sid, tuanzi_state="happy")
                                 _post_json_async(api_base, "/api/v1/skin", {"skin": sid, "synthesize_audio": False})
                                 show_msg(f"已切换形象：{SKIN_NAMES_ZH[sid]}")
                                 view_mode = "home"
                                 break
-                        if not hit_skin:
+                        if not hit_t2:
+                            for mid, mlabel, rect in T2_MODES:
+                                if _in_rect(tx, ty, rect):
+                                    hit_t2 = True
+                                    _post_json_async(api_base, "/api/v1/mode", {"mode": mid, "synthesize_audio": False})
+                                    show_msg(f"已切换一键场景：{mlabel}")
+                                    view_mode = "home"
+                                    break
+                        if not hit_t2:
                             if _in_rect(tx, ty, T2_MOKU):
                                 nxt_cnt = moku_count + 1
                                 last_seen_moku = nxt_cnt
@@ -740,10 +780,11 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                 skin_zh = SKIN_NAMES_ZH.get(skin, skin)
                 st_zh = STATE_ZH.get(t_state, t_state)
                 load_zh = "高负荷" if driving_load == "high" else "平稳"
+                pt_tag = " · 巡检中" if patrol_on else ""
                 if moku_count > 0:
-                    line1 = f"{skin_zh}  ·  {st_zh}  ·  功德 {moku_count}  ·  音量 {vol_pct}%  ·  {load_zh}"
+                    line1 = f"{skin_zh} · {st_zh} · 功德 {moku_count} · 音量 {vol_pct}%{pt_tag}"
                 else:
-                    line1 = f"{skin_zh}  ·  {st_zh}  ·  音量 {vol_pct}%  ·  驾驶{load_zh}"
+                    line1 = f"{skin_zh} · {st_zh} · 音量 {vol_pct}% · 驾驶{load_zh}{pt_tag}"
 
                 line2_raw = (
                     home_toast
@@ -814,12 +855,19 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                     _draw_flat_btn(canvas, image, T0_RESET, "恢复默认", fill=C_CARD_2, border=C_LINE_HI, text_col=C_TEXT_2, scale=0.78)
 
                 elif active_tab == 1:
-                    _draw_flat_btn(canvas, image, T1_LAND, "山体滑坡预警", "红黄爆闪 · 锁定", accent_bar=C_RED, scale=0.84)
-                    _draw_flat_btn(canvas, image, T1_TREE, "路面倒树预警", "远距非标路障", accent_bar=C_AMBER, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_REAL_SCAN, "实拍扫前路", "后置真镜头分析", accent_bar=C_OK, scale=0.84)
+                    _draw_flat_btn(
+                        canvas, image, T1_PATROL,
+                        "巡检：运行中" if patrol_on else "自动巡检：关",
+                        f"已扫 {patrol_cnt} 帧 · 每8s" if patrol_on else "点此开启前路巡检",
+                        active=patrol_on,
+                        accent_bar=None if patrol_on else C_AMBER,
+                        scale=0.82,
+                    )
+                    _draw_flat_btn(canvas, image, T1_LAND, "滑坡预警演示", "红黄爆闪 · 锁定", accent_bar=C_RED, scale=0.84)
                     _draw_flat_btn(canvas, image, T1_PARK, "熄火下车清单", "常带物品 + 待办", accent_bar=C_AMBER, scale=0.84)
-                    _draw_flat_btn(canvas, image, T1_MUSE, "Muse 发消息", "点头像免视授权", accent_bar=C_WHITE, scale=0.84)
+                    _draw_flat_btn(canvas, image, T1_MUSE, "Muse 发消息", "点头像推至手机", accent_bar=C_WHITE, scale=0.84)
                     _draw_flat_btn(canvas, image, T1_NAV, "沿途加油站", "高德路线检索", accent_bar=C_OK, scale=0.84)
-                    _draw_flat_btn(canvas, image, T1_DROWSY, "长途防困提醒", "冰蓝提神灯效", accent_bar=(90, 175, 240), scale=0.84)
 
                     canvas.draw_string(22, 288, "车内氛围灯与警报复位", color=_rgb(image, C_MUTED), scale=0.74)
                     _draw_flat_btn(canvas, image, T1_L_ORA, "暖橙灯", accent_bar=(232, 122, 48), scale=0.78)
@@ -833,32 +881,36 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                     canvas.draw_string(22, 404, _trim_zh(msg_p, 33), color=_rgb(image, C_TEXT_2), scale=0.80)
 
                 elif active_tab == 2:
-                    canvas.draw_string(22, 68, "选择副驾形象", color=_rgb(image, C_MUTED), scale=0.72)
+                    canvas.draw_string(22, 66, "副驾形象", color=_rgb(image, C_MUTED), scale=0.70)
                     for sid, rect in T2_SKINS:
                         is_cur = skin == sid
                         _draw_flat_btn(
                             canvas, image, rect,
                             SKIN_NAMES_ZH[sid],
-                            "当前形象" if is_cur else "切换",
+                            "当前" if is_cur else "切换",
                             active=is_cur,
                             accent_bar=None if is_cur else SKIN_ACCENT_BAR[sid],
-                            scale=0.84,
+                            scale=0.82,
                         )
 
-                    _draw_flat_btn(canvas, image, T2_MOKU, "进入敲木鱼", f"累计功德 {moku_count}", accent_bar=C_AMBER, scale=0.84)
-                    _draw_flat_btn(canvas, image, T2_NORMAL, "恢复正常待机", "退出木鱼 / 警报", scale=0.84)
-                    _draw_flat_btn(canvas, image, T2_RECONN, "重启语音引擎", "唤醒异常时点此", scale=0.84)
+                    canvas.draw_string(22, 160, "一键驾驶场景模式", color=_rgb(image, C_MUTED), scale=0.70)
+                    for mid, mlabel, rect in T2_MODES:
+                        _draw_flat_btn(canvas, image, rect, mlabel, active=(cur_mode == mid), scale=0.80)
+
+                    _draw_flat_btn(canvas, image, T2_MOKU, "敲木鱼", f"累计 {moku_count}", accent_bar=C_AMBER, scale=0.80)
+                    _draw_flat_btn(canvas, image, T2_NORMAL, "恢复待机", "退出木鱼/警报", scale=0.80)
+                    _draw_flat_btn(canvas, image, T2_RECONN, "重启语音", "唤醒异常点此", scale=0.80)
 
                     # 底部系统信息 + 安全退出桌面
-                    canvas.draw_rect(20, 308, W - 40, 1, color=_rgb(image, C_LINE), thickness=-1)
-                    canvas.draw_string(22, 326, f"网页控制台：http://{local_ip}:8090/debug", color=_rgb(image, C_TEXT_2), scale=0.78)
-                    canvas.draw_string(22, 356, f"四皮肤大屏：http://{local_ip}:8090/tuanzi", color=_rgb(image, C_MUTED), scale=0.76)
-                    canvas.draw_string(22, 408, f"当前主唤醒词：「{primary_word}」  ·  音量 {vol_pct}%", color=_rgb(image, C_MUTED), scale=0.76)
+                    canvas.draw_rect(20, 326, W - 40, 1, color=_rgb(image, C_LINE), thickness=-1)
+                    canvas.draw_string(22, 340, f"车主手机页：http://{local_ip}:8090/app", color=_rgb(image, C_TEXT), scale=0.78)
+                    canvas.draw_string(22, 370, f"专业控制台：http://{local_ip}:8090/debug", color=_rgb(image, C_MUTED), scale=0.74)
+                    canvas.draw_string(22, 412, f"主唤醒词：「{primary_word}」  ·  音量 {vol_pct}%", color=_rgb(image, C_MUTED), scale=0.74)
 
                     if now < home_arm_until:
-                        _draw_flat_btn(canvas, image, T2_EXIT, "再点确认退出", fill=(68, 20, 22), border=C_RED, text_col=(255, 215, 215), scale=0.80)
+                        _draw_flat_btn(canvas, image, T2_EXIT, "再点确认退出", fill=(68, 20, 22), border=C_RED, text_col=(255, 215, 215), scale=0.78)
                     else:
-                        _draw_flat_btn(canvas, image, T2_EXIT, "返回原厂桌面", fill=C_CARD_2, border=C_LINE_HI, text_col=C_TEXT_2, scale=0.80)
+                        _draw_flat_btn(canvas, image, T2_EXIT, "返回原厂桌面", fill=C_CARD_2, border=C_LINE_HI, text_col=C_TEXT_2, scale=0.78)
 
             disp.show(canvas)
             time.sleep(0.045)

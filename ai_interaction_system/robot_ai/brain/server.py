@@ -38,6 +38,7 @@ class GX10BrainServer:
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._speaker_volume_pct: int = 80
+        self.orchestrator.set_volume_callback(self._set_hw_speaker_volume)
 
     def _set_hw_speaker_volume(self, pct: int) -> int:
         pct = max(0, min(100, int(pct)))
@@ -125,6 +126,19 @@ class GX10BrainServer:
                     return
                 if path == "/api/v1/hardware/volume":
                     self._send_json({"ok": True, "volume": srv._speaker_volume_pct})
+                    return
+                if path == "/api/v1/hazard/patrol":
+                    self._send_json(orch.get_hazard_patrol_state())
+                    return
+                if path == "/api/v1/modes":
+                    self._send_json(orch.get_scenario_modes_payload())
+                    return
+                if path == "/api/v1/camera/preview":
+                    jpeg = orch.capture_live_preview_jpeg()
+                    if jpeg:
+                        self._send_bytes(jpeg, "image/jpeg")
+                        return
+                    self._send_json({"ok": False, "error": "camera_unavailable"}, HTTPStatus.NOT_FOUND)
                     return
                 if path == "/api/v1/muse":
                     self._send_json({"ok": True, **orch.muse.get_state()})
@@ -310,6 +324,24 @@ class GX10BrainServer:
 
                 if path == "/api/v1/hazard/clear":
                     self._send_json(orch.clear_hazard())
+                    return
+
+                if path == "/api/v1/hazard/patrol":
+                    self._send_json(
+                        orch.set_hazard_patrol(
+                            enabled=bool(body.get("enabled", False)),
+                            interval_sec=body.get("interval_sec"),
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/mode":
+                    self._send_json(
+                        orch.apply_scenario_mode(
+                            mode_id=str(body.get("mode", "demo_booth")),
+                            synthesize_audio=bool(body.get("synthesize_audio", False)),
+                        )
+                    )
                     return
 
                 if path == "/api/v1/drowsy":

@@ -47,6 +47,69 @@ _ENGINE_OFF_VOICE_KEYWORDS = ("熄火了", "停好车了", "准备下车", "我�
 _MUSE_APPROVE_WORDS = ("确认", "好的", "可以", "发吧", "发送", "下单", "订吧", "执行", "同意")
 _MUSE_CANCEL_WORDS = ("取消", "不用了", "算了", "别发", "不订了", "放弃")
 
+SCENARIO_MODES: Dict[str, Dict[str, Any]] = {
+    "highway_guard": {
+        "id": "highway_guard",
+        "name": "长途护航",
+        "desc": "开启后置镜头自动巡检 + 冰蓝提神灯 + 标准喊词唤醒",
+        "wake_mode": "wake_word",
+        "wake_threshold": 0.30,
+        "patrol_enabled": True,
+        "patrol_interval_sec": 8.0,
+        "light_mode": LightMode.SOLID.value,
+        "light_color": "#38B6FF",
+        "light_brightness": 78,
+        "enter_moku": False,
+        "volume_pct": 85,
+        "speech": "已进入长途护航模式，后置镜头前路巡检与冰蓝提神灯已开启，一路平安。",
+    },
+    "traffic_relax": {
+        "id": "traffic_relax",
+        "name": "堵车解压",
+        "desc": "暖橙舒缓灯 + 敲木鱼积功德解压 + 轻快喊词陪聊",
+        "wake_mode": "wake_word",
+        "wake_threshold": 0.28,
+        "patrol_enabled": False,
+        "patrol_interval_sec": 8.0,
+        "light_mode": LightMode.BREATHE.value,
+        "light_color": "#FF8C32",
+        "light_brightness": 68,
+        "enter_moku": True,
+        "volume_pct": 75,
+        "speech": "已切换堵车解压模式，暖橙氛围灯已点亮，拍拍我或敲台面一起敲木鱼消消气。",
+    },
+    "demo_booth": {
+        "id": "demo_booth",
+        "name": "展厅演示",
+        "desc": "高抗噪喊词唤醒 (0.38) + 90% 清晰音量 + 随时一键演练",
+        "wake_mode": "wake_word",
+        "wake_threshold": 0.38,
+        "patrol_enabled": False,
+        "patrol_interval_sec": 8.0,
+        "light_mode": LightMode.BREATHE.value,
+        "light_color": "#00D4FF",
+        "light_brightness": 75,
+        "enter_moku": False,
+        "volume_pct": 90,
+        "speech": "已进入展厅演示模式，防旁人误触灵敏度已拉高，喊团子随时互动。",
+    },
+    "night_care": {
+        "id": "night_care",
+        "name": "夜间护眼",
+        "desc": "点按对讲免打扰 + 低亮薄荷护眼灯 + 55% 柔和音量 + 低频巡检",
+        "wake_mode": "tap_talk",
+        "wake_threshold": 0.35,
+        "patrol_enabled": True,
+        "patrol_interval_sec": 10.0,
+        "light_mode": LightMode.BREATHE.value,
+        "light_color": "#2EE89E",
+        "light_brightness": 28,
+        "enter_moku": False,
+        "volume_pct": 55,
+        "speech": "已切换夜间护眼模式，灯光与音量已调柔，待机免打扰，需要时点我即可说话。",
+    },
+}
+
 
 class InteractionOrchestrator:
     """AI 副驾编排中枢（既可单机运行在松果 CAM 车端主机，也可部署在华硕 GX10 私有大脑节点）."""
@@ -123,6 +186,18 @@ class InteractionOrchestrator:
         self.moku_count: int = 0
         self.moku_mode_active: bool = False
         self._moku_expire_at: float = 0.0
+
+        # 实机后置镜头自动巡检 & 一键场景模式
+        self.active_mode: str = "demo_booth"
+        self.patrol_enabled: bool = False
+        self.patrol_interval_sec: float = 8.0
+        self._next_patrol_mono: float = 0.0
+        self.last_patrol_at: float = 0.0
+        self.last_patrol_summary: str = ""
+        self.last_patrol_engine: str = ""
+        self.patrol_scan_count: int = 0
+        self._patrol_busy: bool = False
+        self._volume_cb: Optional[Callable[[int], int]] = None
 
         self.history: List[Dict[str, str]] = []
         self.last_interaction_ts: float = time.monotonic()
@@ -264,6 +339,24 @@ class InteractionOrchestrator:
                     synthesize_audio=True,
                     journal_category="muse",
                 )
+
+            run_patrol = False
+            with self._lock:
+                if (
+                    self.patrol_enabled
+                    and not self._patrol_busy
+                    and self.camera_capture_fn is not None
+                    and now >= self._next_patrol_mono
+                ):
+                    self._patrol_busy = True
+                    self._next_patrol_mono = now + max(4.0, self.patrol_interval_sec)
+                    run_patrol = True
+            if run_patrol:
+                threading.Thread(
+                    target=self._run_patrol_tick,
+                    name="HazardPatrolTick",
+                    daemon=True,
+                ).start()
 
     def notify_playback_done(self) -> Dict[str, Any]:
         now = time.monotonic()
@@ -474,11 +567,152 @@ class InteractionOrchestrator:
 
     # ===== 1. 远距离突发非标路障低延迟扫描与预警 =====
 
+    def set_volume_callback(self, cb: Callable[[int], int]) -> None:
+        self._volume_cb = cb
+
+    def capture_live_preview_jpeg(self) -> Optional[bytes]:
+        """抓取一帧后置实景并覆写 latest_road.jpg，供手机伴侣页与调试台实时预览."""
+        jpeg = self._capture_camera_if_available(None)
+        if jpeg:
+            fname = self.journal.save_latest_preview(jpeg)
+            with self._lock:
+                self.last_snapshot_url = f"/api/v1/snapshots/{fname}"
+            return jpeg
+        existing = self.journal.get_snapshot_path("latest_road.jpg")
+        return existing.read_bytes() if existing is not None else None
+
+    def get_hazard_patrol_state(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "enabled": self.patrol_enabled,
+                "interval_sec": self.patrol_interval_sec,
+                "camera_available": self.camera_capture_fn is not None,
+                "busy": self._patrol_busy,
+                "scan_count": self.patrol_scan_count,
+                "last_patrol_at": self.last_patrol_at,
+                "last_summary": self.last_patrol_summary,
+                "last_engine": self.last_patrol_engine,
+                "last_snapshot_url": self.last_snapshot_url,
+            }
+
+    def set_hazard_patrol(
+        self, enabled: bool, interval_sec: Optional[float] = None
+    ) -> Dict[str, Any]:
+        with self._lock:
+            self.patrol_enabled = bool(enabled)
+            if interval_sec is not None:
+                try:
+                    self.patrol_interval_sec = max(4.0, min(60.0, float(interval_sec)))
+                except (TypeError, ValueError):
+                    pass
+            self._next_patrol_mono = time.monotonic() + 0.5 if self.patrol_enabled else 0.0
+        logger.info(
+            "后置镜头远距路障自动巡检已%s (间隔 %.1fs)",
+            "开启" if self.patrol_enabled else "关闭",
+            self.patrol_interval_sec,
+        )
+        return self.get_hazard_patrol_state()
+
+    def _run_patrol_tick(self) -> None:
+        try:
+            self.scan_distant_hazard(synthesize_audio=False, from_patrol=True)
+        except Exception as exc:
+            logger.warning("后置镜头自动巡检单次异常: %s", exc)
+        finally:
+            with self._lock:
+                self._patrol_busy = False
+
+    def get_scenario_modes_payload(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "active_mode": self.active_mode,
+                "modes": [
+                    {
+                        "id": m["id"],
+                        "name": m["name"],
+                        "desc": m["desc"],
+                        "patrol_enabled": m["patrol_enabled"],
+                        "wake_mode": m["wake_mode"],
+                        "volume_pct": m["volume_pct"],
+                    }
+                    for m in SCENARIO_MODES.values()
+                ],
+            }
+
+    def apply_scenario_mode(
+        self, mode_id: str, synthesize_audio: bool = False
+    ) -> Dict[str, Any]:
+        preset = SCENARIO_MODES.get(str(mode_id).strip().lower())
+        if not preset:
+            return {"ok": False, "error": f"unknown_mode:{mode_id}"}
+
+        with self._lock:
+            self.active_mode = preset["id"]
+            self.active_hazard = None
+            self._hazard_clear_at = 0.0
+
+        self.wake_words.update(
+            {
+                "mode": preset["wake_mode"],
+                "threshold": preset["wake_threshold"],
+            }
+        )
+        self.set_hazard_patrol(
+            enabled=bool(preset["patrol_enabled"]),
+            interval_sec=float(preset["patrol_interval_sec"]),
+        )
+        vol_applied = int(preset["volume_pct"])
+        if self._volume_cb is not None:
+            try:
+                vol_applied = self._volume_cb(vol_applied)
+            except Exception as exc:
+                logger.debug("场景模式调整音量跳过: %s", exc)
+
+        if preset["enter_moku"]:
+            with self._lock:
+                self.moku_mode_active = True
+                self._moku_expire_at = time.monotonic() + 300.0
+            target_emotion = Emotion.MOKU.value
+            target_actions = ["happy_dance"]
+        else:
+            with self._lock:
+                self.moku_mode_active = False
+                self._moku_expire_at = 0.0
+            target_emotion = Emotion.HAPPY.value
+            target_actions = ["nod"]
+
+        intent = LLMIntentOutput(
+            reply=preset["speech"],
+            emotion=target_emotion,
+            actions=target_actions,
+            light={
+                "mode": preset["light_mode"],
+                "color": preset["light_color"],
+                "brightness": int(preset["light_brightness"]),
+            },
+            expect_followup=False,
+            source=f"mode:{preset['id']}",
+        )
+        res = self._dispatch_intent(
+            intent,
+            user_text=f"[一键场景模式: {preset['name']}]",
+            synthesize_audio=synthesize_audio,
+            journal_category="chat",
+        )
+        res["active_mode"] = preset["id"]
+        res["mode_name"] = preset["name"]
+        res["volume"] = vol_applied
+        res["patrol"] = self.get_hazard_patrol_state()
+        return res
+
     def scan_distant_hazard(
         self,
         image_bytes: Optional[bytes] = None,
         simulated_hazard: Optional[str] = None,
         synthesize_audio: bool = True,
+        from_patrol: bool = False,
     ) -> Dict[str, Any]:
         """远距离非标突发路障专项扫描（山体滑坡 / 路面横倒树木 / 落石塌方 / 深积水）."""
         jpeg = self._capture_camera_if_available(image_bytes)
@@ -487,24 +721,50 @@ class InteractionOrchestrator:
 
         is_danger = result.hazard != "clear" and result.severity != "none"
         with self._lock:
+            self.last_patrol_at = time.time()
+            self.patrol_scan_count += 1
+            self.last_patrol_summary = f"{result.label_zh} ({result.latency_ms}ms)"
+            self.last_patrol_engine = result.engine
             if is_danger:
                 self.moku_mode_active = False
                 self._moku_expire_at = 0.0
                 self.active_hazard = result.to_dict()
                 self._hazard_clear_at = time.monotonic() + 14.0
                 self.muse.update_driving_load(hazard_active=True)
-            else:
+            elif not from_patrol:
                 self.active_hazard = None
                 self._hazard_clear_at = 0.0
 
+        # 后台自动巡检且前方道路畅通：静默刷新 latest_road.jpg，不打断当前对话/木鱼/屏幕状态，也不膨胀历史快照
+        if from_patrol and not is_danger:
+            snap_url = self.last_snapshot_url
+            if jpeg:
+                fname = self.journal.save_latest_preview(jpeg)
+                snap_url = f"/api/v1/snapshots/{fname}"
+                with self._lock:
+                    self.last_snapshot_url = snap_url
+                    self.ui_frame.last_snapshot_url = snap_url
+            return {
+                "ok": True,
+                "from_patrol": True,
+                "hazard_result": result.to_dict(),
+                "snapshot_url": snap_url,
+                "ui_state": self.ui_frame.to_dict(),
+            }
+
+        # 手动扫描即便道路畅通也保存一帧实拍，便于用户在网页立即看到实拍画面
+        if jpeg:
+            intent.save_snapshot = True
+
         res = self._dispatch_intent(
             intent,
-            user_text=f"[远距路障预警: {result.label_zh}]",
+            user_text=f"[{'自动巡检预警' if from_patrol else '远距路障扫描'}: {result.label_zh}]",
             synthesize_audio=synthesize_audio,
             snapshot_jpeg=jpeg,
             journal_category="hard_brake" if is_danger else "vision",
         )
         res["hazard_result"] = result.to_dict()
+        res["from_patrol"] = from_patrol
         return res
 
     # ===== 2. 燃油车熄火下车防遗忘自动播报 =====
@@ -1250,6 +1510,9 @@ class InteractionOrchestrator:
                 "wake_words": self.wake_words.get_state(),
                 "navigation": self.nav.active_trip,
                 "active_hazard": self.active_hazard,
+                "active_mode": self.active_mode,
+                "patrol": self.get_hazard_patrol_state(),
+                "camera_available": self.camera_capture_fn is not None,
                 "last_esp32_frame": (
                     self.last_esp32_frame.to_dict() if self.last_esp32_frame else None
                 ),

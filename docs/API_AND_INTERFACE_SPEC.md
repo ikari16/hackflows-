@@ -14,7 +14,8 @@
 ### Web 页面路由表（端口 `8090`）
 | 路由 | 页面名称 | 适用端 |
 | :--- | :--- | :--- |
-| `/debug`、`/console` | **集成控制台（主推荐）** | 电脑左侧栏 / 手机底部 5 标签自适应 |
+| `/app`、`/mobile` | **车主手机伴侣主控页（普通用户首选）**（4 大一键场景模式 + 实时 Muse 手机消息接收桥 + 后置真镜头实拍预览与巡检 + 音量/下车清单） | 手机主用 |
+| `/debug`、`/console` | **专业一体化调试台** | 电脑左侧栏 / 手机底部 5 标签自适应 |
 | `/tuanzi` | **成员5 四皮肤动态大屏**（实时同步后端状态与木鱼） | 展台大屏 / 电脑 / iPad |
 | `/settings` | **完整配置中心**（唤醒词 / 下车清单 / Webhook / 多模型商） | 手机 / 电脑 |
 | `/face` | **纯享拟人眼神副驾屏** | 备用全屏展示 |
@@ -60,7 +61,10 @@
 ### 2.4 远距路障、Muse 助理、下车防遗忘、导航与传感
 | 方法与路径 | 请求体示例 | 说明 |
 | :--- | :--- | :--- |
-| `POST /api/v1/hazard/scan` | `{"simulated_hazard":"landslide","synthesize_audio":false}` | 触发远距路障扫描；不传 `simulated_hazard` 时走真实后置摄像头 ROI 裁剪 + VLM 推理；类别：`landslide` / `fallen_tree` / `rockfall` / `flooded_road` / `road_work` / `animal_crossing` |
+| `POST /api/v1/hazard/scan` | `{"simulated_hazard":"landslide","synthesize_audio":false}` | 触发远距路障扫描；不传 `simulated_hazard` 时走松果后置真镜头子进程主线程抓拍 + ROI 裁剪 + VLM 推理；类别：`landslide` / `fallen_tree` / `rockfall` / `flooded_road` / `road_work` / `animal_crossing` |
+| `GET/POST /api/v1/hazard/patrol` | `{"enabled":true,"interval_sec":8}` | 读写后置真镜头定时前路巡检状态（道路畅通时静默覆写 `latest_road.jpg` 不膨胀闪存，发现危险瞬间锁屏爆闪告警） |
+| `GET /api/v1/camera/preview` | — | 即时调用后置真镜头抓拍一帧 `image/jpeg` 前视画面 |
+| `GET /api/v1/modes`、`POST /api/v1/mode` | `{"mode":"highway_guard"}` | 查询/切换 4 大一键驾驶场景模式：`highway_guard`（长途护航）/ `traffic_relax`（堵车解压）/ `demo_booth`（展厅演示）/ `night_care`（夜间护眼） |
 | `POST /api/v1/hazard/clear` | `{}` | 手动解除当前最高优先级路障警报锁定 |
 | `GET /api/v1/muse` | — | 获取当前驾驶负荷（`low`/`high`）、待授权任务与历史执行记录 |
 | `POST /api/v1/muse/approve` | `{"method":"screen_tap","synthesize_audio":false}` | 授权执行当前待确认的 Muse 任务（同步触发 Webhook 推送并将订座/取餐码并入下车清单） |

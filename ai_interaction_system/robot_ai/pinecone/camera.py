@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
 import tempfile
+import threading
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -25,36 +27,86 @@ class RearRoadCamera:
     def __init__(self, cfg: Dict[str, Any]) -> None:
         cam_cfg = cfg.get("camera", {})
         self.device_index: int = int(cam_cfg.get("device_index", 0))
-        self.width: int = int(cam_cfg.get("width", 640))
-        self.height: int = int(cam_cfg.get("height", 480))
-        self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 85))
+        self.width: int = int(cam_cfg.get("width", 512))
+        self.height: int = int(cam_cfg.get("height", 384))
+        self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 82))
+        self._lock = threading.Lock()
 
     def capture_jpeg(self, allow_fallback: bool = True) -> Optional[bytes]:
-        """抓取一帧后置摄像头 JPEG；在松果 CAM 上严格拍完即 close() 释放 AX_POOL 避免重启."""
-        # 1. 优先尝试松果 CAM 原生 MaixPy (docs/02-模型API.md & docs/04-板端开发.md 官方推荐用法)
-        try:
-            from maix import camera as maix_camera  # type: ignore
+        """抓取一帧后置摄像头 JPEG；在松果 CAM 上严格加锁且拍完即 close() 释放 AX_POOL 避免重启."""
+        with self._lock:
+            return self._capture_jpeg_unlocked(allow_fallback=allow_fallback)
 
-            cam = None
-            try:
-                cam = maix_camera.Camera(self.width, self.height)
-                img = None
-                # 丢弃前 2 帧让 AE 自动曝光适应前挡风玻璃逆光
-                for _ in range(3):
-                    img = cam.read()
-                if img is not None:
-                    jpeg_bytes = bytes(img.to_jpeg(self.jpeg_quality).to_bytes())
-                    if len(jpeg_bytes) > 100:
-                        return jpeg_bytes
-            finally:
-                # 官方硬性规定：必须在调用模型 API 前关闭摄像头，否则下次初始化会触发 AX_POOL 报错重启！
-                if cam is not None:
+    def _capture_maixpy_subprocess(self) -> Optional[bytes]:
+        """在独立短命子进程主线程中执行 MaixPy 抓拍并立即 close()，
+        既规避 HTTP 工作线程报 `signal only works in main thread`，又确保进程退出时 100% 释放 AX_POOL."""
+        tmp_path: Optional[str] = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as f:
+                tmp_path = f.name
+            code = (
+                "from maix import camera; "
+                f"c = camera.Camera({self.width}, {self.height}); "
+                "img = None\n"
+                "try:\n"
+                "  for _ in range(3): img = c.read()\n"
+                f"  data = bytes(img.to_jpeg({self.jpeg_quality}).to_bytes()) if img is not None else b''\n"
+                f"  open({tmp_path!r}, 'wb').write(data)\n"
+                "finally:\n"
+                "  c.close()\n"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", code],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=8.0,
+                check=False,
+            )
+            if res.returncode == 0 and tmp_path and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 256:
+                with open(tmp_path, "rb") as img_f:
+                    return img_f.read()
+            err = res.stderr.decode("utf-8", errors="ignore").strip().splitlines()
+            if err:
+                logger.warning("MaixPy 子进程抓拍未返回图像: %s", err[-1])
+        except Exception as exc:
+            logger.warning("MaixPy 子进程抓拍异常: %s", exc)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+        return None
+
+    def _capture_jpeg_unlocked(self, allow_fallback: bool = True) -> Optional[bytes]:
+        # 1. 优先尝试松果 CAM 原生 MaixPy（在子进程主线程运行，彻底规避非主线程 signal 报错与 AX_POOL 残留）
+        try:
+            import importlib.util
+
+            if importlib.util.find_spec("maix") is not None:
+                if threading.current_thread() is threading.main_thread():
+                    from maix import camera as maix_camera  # type: ignore
+
+                    cam = None
                     try:
-                        cam.close()
-                    except Exception:
-                        pass
-        except ImportError:
-            logger.debug("非 MaixPy 环境，尝试 OpenCV 抓拍")
+                        cam = maix_camera.Camera(self.width, self.height)
+                        img = None
+                        for _ in range(3):
+                            img = cam.read()
+                        if img is not None:
+                            jpeg_bytes = bytes(img.to_jpeg(self.jpeg_quality).to_bytes())
+                            if len(jpeg_bytes) > 256:
+                                return jpeg_bytes
+                    finally:
+                        if cam is not None:
+                            try:
+                                cam.close()
+                            except Exception:
+                                pass
+                else:
+                    sub_jpg = self._capture_maixpy_subprocess()
+                    if sub_jpg:
+                        return sub_jpg
         except Exception as exc:
             logger.warning("MaixPy 抓拍异常（若 O5 Harness 正独占摄像头属正常现象）: %s", exc)
 

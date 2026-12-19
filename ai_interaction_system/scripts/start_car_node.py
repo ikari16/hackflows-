@@ -41,7 +41,12 @@ def main() -> None:
     parser.add_argument(
         "--harness-companion",
         action="store_true",
-        help="松果 O5 Harness 共存伴侣模式（不抢占麦克风/扬声器/摄像头，专供 O5 HTTP 工具 + 串口 + 手机网页）",
+        help="松果 O5 Harness 共存伴侣模式（不抢占麦克风/扬声器，支持安全单次后置拍照路障巡检 + HTTP 工具 + 串口 + 网页）",
+    )
+    parser.add_argument(
+        "--disable-camera",
+        action="store_true",
+        help="禁用本进程后置摄像头单次抓拍（仅当 O5 Harness 运行在 video 模式占用镜头时使用）",
     )
     parser.add_argument("--no-mic", action="store_true", help="仅启动 UI 与 API 服务，不开启麦克风循环")
     args = parser.parse_args()
@@ -68,7 +73,7 @@ def main() -> None:
     transport = create_esp32_transport(cfg, on_sensor_msg=on_sensor)
     capture_fn = (
         None
-        if args.harness_companion
+        if args.disable_camera
         else (lambda: camera.capture_jpeg(allow_fallback=True))
     )
     orch = InteractionOrchestrator(
@@ -98,9 +103,10 @@ def main() -> None:
     logging.info("星果 (StarCone) 燃油车 AI 副驾已就绪 —— [%s]", mode_label)
     logging.info("  • O5 Harness HTTP 工具前缀 : http://127.0.0.1:%d/api/v1/harness/tool/", brain_port)
     logging.info("  • O5 后台动态模型代理      : http://127.0.0.1:%d/v1", brain_port)
-    logging.info("  • 手机/电脑纯享副驾屏      : http://<松果IP>:%d/face", ui_port)
+    logging.info("  • 车主手机伴侣主控页       : http://<松果IP>:%d/app", ui_port)
+    logging.info("  • 专业一体化调试台         : http://<松果IP>:%d/debug", ui_port)
+    logging.info("  • 手机/电脑纯享四皮肤屏    : http://<松果IP>:%d/tuanzi", ui_port)
     logging.info("  • 手机设置与下车清单       : http://<松果IP>:%d/settings", ui_port)
-    logging.info("  • 导演遥控与路障模拟台     : http://<松果IP>:%d/director", ui_port)
     logging.info("  • 今日出行旅拍手账         : http://<松果IP>:%d/journal", ui_port)
     logging.info("=" * 70)
 

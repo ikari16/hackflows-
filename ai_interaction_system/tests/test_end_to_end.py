@@ -429,6 +429,53 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         self.assertEqual(clap_moku["ui_state"]["tuanzi_state"], "moku")
         self.assertGreaterEqual(clap_moku["ui_state"]["moku_count"], 3)
 
+    def test_scenario_modes_real_camera_patrol_and_mobile_app(self) -> None:
+        """验证 4 大一键驾驶场景模式、后置真镜头巡检开关、实时画面预览及 /app 车主手机伴侣页."""
+        modes_meta = self._ui_get_json("/api/v1/modes")
+        self.assertTrue(modes_meta["ok"])
+        self.assertEqual(len(modes_meta["modes"]), 4)
+
+        # 1. 长途护航 -> 自动开启巡检 + 冰蓝提神灯 + 85% 音量
+        hw = self._ui_post_json("/api/v1/mode", {"mode": "highway_guard"})
+        self.assertTrue(hw["ok"])
+        self.assertEqual(hw["active_mode"], "highway_guard")
+        self.assertTrue(hw["patrol"]["enabled"])
+        self.assertEqual(hw["volume"], 85)
+
+        # 2. 堵车解压 -> 关闭巡检 + 自动进入敲木鱼 + 暖橙灯
+        tr = self._ui_post_json("/api/v1/mode", {"mode": "traffic_relax"})
+        self.assertTrue(tr["ok"])
+        self.assertEqual(tr["active_mode"], "traffic_relax")
+        self.assertFalse(tr["patrol"]["enabled"])
+        self.assertEqual(tr["ui_state"]["tuanzi_state"], "moku")
+
+        # 3. 夜间护眼 -> 点按对讲静音待机 + 55% 柔和音量
+        nc = self._ui_post_json("/api/v1/mode", {"mode": "night_care"})
+        self.assertTrue(nc["ok"])
+        self.assertEqual(self._ui_get_json("/api/v1/wake_words")["mode"], "tap_talk")
+        self.assertEqual(nc["volume"], 55)
+
+        # 4. 手动开关巡检 + 非模拟实拍扫描 + /api/v1/camera/preview
+        pt_off = self._ui_post_json("/api/v1/hazard/patrol", {"enabled": False, "interval_sec": 9})
+        self.assertFalse(pt_off["enabled"])
+        self.assertEqual(pt_off["interval_sec"], 9.0)
+
+        real_scan = self._ui_post_json("/api/v1/hazard/scan", {"synthesize_audio": False})
+        self.assertTrue(real_scan["ok"])
+        self.assertIn("hazard_result", real_scan)
+        self.assertTrue(real_scan["snapshot_url"].startswith("/api/v1/snapshots/"))
+
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}/api/v1/camera/preview", timeout=5.0) as r:
+            jpg = r.read()
+            self.assertEqual(jpg[:2], b"\xff\xd8")
+
+        # 5. 验证车主手机伴侣页 /app
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}/app", timeout=5.0) as r:
+            app_html = r.read().decode("utf-8")
+            self.assertIn("星果车主伴侣", app_html)
+            self.assertIn("realCameraScan", app_html)
+            self.assertIn("appSmsLink", app_html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
