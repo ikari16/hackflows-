@@ -331,8 +331,9 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="g2">
       <button class="primary" id="scanBtn" onclick="realCameraScan()">实拍扫描前路</button>
-      <button id="patrolBtn" onclick="togglePatrol()">开启自动巡检</button>
+      <button id="appLiveBtn" onclick="toggleAppLive()">开启实时流 (15fps)</button>
     </div>
+    <button class="sm" id="patrolBtn" onclick="togglePatrol()">开启自动巡检 (每8秒)</button>
   </section>
 
   <!-- 6. 音量与下车防遗忘清单 -->
@@ -358,6 +359,7 @@ const MODE_ZH = {highway_guard:"长途护航", traffic_relax:"堵车解压", dem
 
 let curWakeStatus = "standby";
 let curPatrolEnabled = false;
+let appLiveOn = false;
 let lastExecTaskId = "";
 let lastExecCopyText = "";
 let lastSnapSeq = -1;
@@ -433,6 +435,23 @@ async function realCameraScan() {
   } finally {
     btn.textContent = "实拍扫描前路";
     btn.disabled = false;
+  }
+}
+
+function toggleAppLive() {
+  const btn = document.getElementById("appLiveBtn");
+  if (appLiveOn) {
+    appLiveOn = false;
+    btn.textContent = "开启实时流 (15fps)";
+    btn.className = "";
+    showCamImage("/api/v1/snapshots/latest_road.jpg?t=" + Date.now(), "已暂停实时流");
+    toast("已停止实时视频流");
+  } else {
+    appLiveOn = true;
+    btn.textContent = "停止实时流 (LIVE)";
+    btn.className = "ok";
+    showCamImage("/api/v1/camera/stream?fps=15&t=" + Date.now(), "LIVE 15FPS");
+    toast("已开启 15fps 高清实景视频流");
   }
 }
 
@@ -614,7 +633,9 @@ async function refresh() {
     const seq = Number(patrol.snapshot_seq || 0);
     if (snap && seq > 0 && seq !== lastSnapSeq) {
       lastSnapSeq = seq;
-      showCamImage(snap + "?seq=" + seq + "&t=" + Date.now(), patrol.last_summary || `实拍 #${seq}`);
+      if (!appLiveOn) {
+        showCamImage(snap + "?seq=" + seq + "&t=" + Date.now(), patrol.last_summary || `实拍 #${seq}`);
+      }
     }
 
     // Muse 手机桥

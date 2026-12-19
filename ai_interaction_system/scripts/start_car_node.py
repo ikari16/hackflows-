@@ -80,6 +80,7 @@ def main() -> None:
         cfg,
         esp32_transport=transport,
         camera_capture_fn=capture_fn,
+        camera_stream_fn=(None if args.disable_camera else camera.iter_mjpeg_frames),
     )
     orch_holder.append(orch)
 
@@ -132,6 +133,7 @@ def main() -> None:
         if client is not None:
             client.stop_audio_poller()
         busy_guard.release()
+        camera.close()
         orch.close()
         ui_srv.stop()
         brain_srv.stop()

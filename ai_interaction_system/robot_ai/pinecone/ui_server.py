@@ -1021,6 +1021,29 @@ class PineconeUIServer:
                     self.end_headers()
                     self.wfile.write(raw)
 
+            def _proxy_stream(self, target_path: str) -> None:
+                req = urllib.request.Request(f"{brain_url}{target_path}", method="GET")
+                try:
+                    with urlopen_smart(req, timeout=20.0) as r:
+                        self.send_response(r.status)
+                        self.send_header(
+                            "Content-Type",
+                            r.headers.get("Content-Type", "multipart/x-mixed-replace; boundary=frame"),
+                        )
+                        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.end_headers()
+                        while True:
+                            chunk = r.read(8192)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                except Exception as exc:
+                    logger.debug("UI 流代理断开: %s", exc)
+
             def do_GET(self) -> None:  # noqa: N802
                 if self.path in pages:
                     raw = pages[self.path]
@@ -1045,6 +1068,9 @@ class PineconeUIServer:
                             return
                 if self.path == "/api/ui_state":
                     self._proxy("GET", "/api/v1/state")
+                    return
+                if self.path.startswith("/api/v1/camera/stream"):
+                    self._proxy_stream(self.path)
                     return
                 if self.path.startswith("/api/v1/") or self.path == "/health":
                     self._proxy("GET", self.path)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any, Dict, Optional
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterator, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -29,11 +33,195 @@ class RearRoadCamera:
         self.device_index: int = int(cam_cfg.get("device_index", 0))
         self.width: int = int(cam_cfg.get("width", 512))
         self.height: int = int(cam_cfg.get("height", 384))
-        self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 82))
+        self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 80))
+        self.stream_fps: float = float(cam_cfg.get("stream_fps", 15.0))
         self._lock = threading.Lock()
 
+        # 按需高帧率流式子进程状态（有浏览器观看实时流时常驻 15fps，无人观看 3 秒后自动 close 释放 AX_POOL）
+        self._stream_lock = threading.Lock()
+        self._stream_cond = threading.Condition(self._stream_lock)
+        self._stream_proc: Optional[subprocess.Popen] = None
+        self._stream_thread: Optional[threading.Thread] = None
+        self._stream_clients: int = 0
+        self._latest_frame: Optional[bytes] = None
+        self._latest_frame_seq: int = 0
+        self._latest_frame_mono: float = 0.0
+        self._idle_timer: Optional[threading.Timer] = None
+        self._streamer_script = (
+            Path(__file__).resolve().parent.parent.parent / "scripts" / "starcone_cam_streamer.py"
+        )
+
+    def close(self) -> None:
+        self._stop_streamer_now()
+
+    def _has_maix(self) -> bool:
+        try:
+            return importlib.util.find_spec("maix") is not None
+        except Exception:
+            return False
+
+    def _ensure_streamer_running(self) -> bool:
+        """在松果 MaixPy 环境下按需拉起高帧率流子进程."""
+        if not self._has_maix() or not self._streamer_script.exists():
+            return False
+        with self._stream_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+            if self._stream_proc is not None and self._stream_proc.poll() is None:
+                return True
+            try:
+                proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(self._streamer_script),
+                        str(self.width),
+                        str(self.height),
+                        str(min(78, self.jpeg_quality)),
+                        str(self.stream_fps),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                )
+                self._stream_proc = proc
+                self._stream_thread = threading.Thread(
+                    target=self._read_streamer_loop,
+                    args=(proc,),
+                    name="PineCamStreamReader",
+                    daemon=True,
+                )
+                self._stream_thread.start()
+                logger.info(
+                    "已启动松果高帧率后置镜头推流子进程 (%dx%d @ %.0ffps)",
+                    self.width,
+                    self.height,
+                    self.stream_fps,
+                )
+                return True
+            except Exception as exc:
+                logger.warning("启动高帧率镜头推流子进程失败: %s", exc)
+                self._stream_proc = None
+                return False
+
+    def _read_exact(self, pipe, n: int) -> Optional[bytes]:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = pipe.read(n - len(buf))
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _read_streamer_loop(self, proc: subprocess.Popen) -> None:
+        stdout = proc.stdout
+        if stdout is None:
+            return
+        try:
+            while proc.poll() is None:
+                hdr = self._read_exact(stdout, 4)
+                if not hdr:
+                    break
+                (size,) = struct.unpack(">I", hdr)
+                if size <= 0 or size > 4 * 1024 * 1024:
+                    break
+                frame = self._read_exact(stdout, size)
+                if not frame:
+                    break
+                with self._stream_cond:
+                    self._latest_frame = frame
+                    self._latest_frame_seq += 1
+                    self._latest_frame_mono = time.monotonic()
+                    self._stream_cond.notify_all()
+        except Exception as exc:
+            logger.debug("镜头推流读取线程结束: %s", exc)
+        finally:
+            with self._stream_cond:
+                if self._stream_proc is proc:
+                    self._stream_proc = None
+                self._stream_cond.notify_all()
+
+    def _stop_streamer_now(self) -> None:
+        with self._stream_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+            proc = self._stream_proc
+            self._stream_proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            logger.info("高帧率镜头推流已空闲停止，AX_POOL 已完全释放")
+
+    def _schedule_idle_stop(self) -> None:
+        with self._stream_lock:
+            if self._stream_clients > 0:
+                return
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+            t = threading.Timer(3.0, self._maybe_idle_stop)
+            t.daemon = True
+            self._idle_timer = t
+            t.start()
+
+    def _maybe_idle_stop(self) -> None:
+        with self._stream_lock:
+            if self._stream_clients > 0:
+                return
+        self._stop_streamer_now()
+
+    def iter_mjpeg_frames(self, max_fps: float = 15.0) -> Iterator[bytes]:
+        """持续产出高帧率 JPEG 帧供 HTTP multipart/x-mixed-replace 推流使用."""
+        with self._stream_lock:
+            self._stream_clients += 1
+        use_streamer = self._ensure_streamer_running()
+        min_interval = 1.0 / max(1.0, min(25.0, max_fps))
+        last_seq = 0
+        try:
+            if use_streamer:
+                while True:
+                    t0 = time.monotonic()
+                    with self._stream_cond:
+                        if self._latest_frame_seq == last_seq:
+                            self._stream_cond.wait(timeout=2.5)
+                        if self._stream_proc is None or self._stream_proc.poll() is not None:
+                            break
+                        if self._latest_frame is None or self._latest_frame_seq == last_seq:
+                            continue
+                        frame = self._latest_frame
+                        last_seq = self._latest_frame_seq
+                    yield frame
+                    dt = time.monotonic() - t0
+                    if dt < min_interval:
+                        time.sleep(min_interval - dt)
+            else:
+                # 非 MaixPy 开发机兜底：用 OpenCV/回退按 ~6fps 推送
+                while True:
+                    frame = self.capture_jpeg(allow_fallback=True)
+                    if frame:
+                        yield frame
+                    time.sleep(max(0.15, min_interval))
+        finally:
+            with self._stream_lock:
+                self._stream_clients = max(0, self._stream_clients - 1)
+            self._schedule_idle_stop()
+
     def capture_jpeg(self, allow_fallback: bool = True) -> Optional[bytes]:
-        """抓取一帧后置摄像头 JPEG；在松果 CAM 上严格加锁且拍完即 close() 释放 AX_POOL 避免重启."""
+        """抓取一帧后置摄像头 JPEG；若实时流正运行则毫秒级复用最新帧，否则独立子进程安全单拍."""
+        with self._stream_lock:
+            if (
+                self._stream_proc is not None
+                and self._stream_proc.poll() is None
+                and self._latest_frame is not None
+                and (time.monotonic() - self._latest_frame_mono) < 2.0
+            ):
+                return self._latest_frame
         with self._lock:
             return self._capture_jpeg_unlocked(allow_fallback=allow_fallback)
 

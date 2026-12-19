@@ -14,6 +14,7 @@ pkill -x "o5-harness-rs" 2>/dev/null || true
 pkill -f "[f]eeder_camera.py" 2>/dev/null || true
 pkill -f "[f]eeder_display.py" 2>/dev/null || true
 pkill -f "[s]tarcone_display_feeder.py" 2>/dev/null || true
+pkill -f "[s]tarcone_cam_streamer.py" 2>/dev/null || true
 pkill -f "map_omni_cam2/main.py" 2>/dev/null || true
 pkill -f "[p]ineacam_face_display.py" 2>/dev/null || true
 pkill -f "[s]tart_car_node.py" 2>/dev/null || true

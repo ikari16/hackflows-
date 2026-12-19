@@ -527,7 +527,7 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               </div>
               <div class="row" style="justify-content:space-between;">
                 <button class="sm primary" onclick="realCameraScanVeh()">拍照识别</button>
-                <button class="sm" onclick="refreshCamPreviewVeh()">刷新实景</button>
+                <button class="sm" id="ovLiveBtn" onclick="toggleLiveFeed()">实时流 15fps</button>
                 <button class="sm ghost" onclick="goView('vehicle')">巡检台 →</button>
               </div>
             </div>
@@ -863,8 +863,8 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
                 <div class="g2">
                   <button class="primary" id="vehRealScanBtn" onclick="realCameraScanVeh()">拍照并识别路障</button>
                   <button id="vehPatrolBtn" onclick="togglePatrolVeh()">开启自动巡检 (8s)</button>
-                  <button id="vehLiveBtn" onclick="toggleLiveFeed()">开启实时回传 (2.5s)</button>
-                  <button class="ghost" onclick="refreshCamPreviewVeh()">手动刷新一帧</button>
+                  <button id="vehLiveBtn" onclick="toggleLiveFeed()">开启高清实时流 (15fps)</button>
+                  <button class="ghost" onclick="refreshCamPreviewVeh()">手动拍一帧</button>
                 </div>
                 <div class="row" style="flex-wrap:wrap;">
                   <button class="sm ghost" id="vehRoiBtn" onclick="toggleRoiOverlay()">隐藏 ROI 框</button>
@@ -1029,7 +1029,7 @@ let curTuanziState = "idle";
 let curWakeStatus = "standby";
 let curPendingMuse = null;
 let curPatrolEnabled = false;
-let liveFeedTimer = null;
+let liveStreamActive = false;
 let liveFeedBusy = false;
 let lastAvatarSrc = "";
 let lastSnapSeq = -1;
@@ -1041,6 +1041,7 @@ function goView(v) {
   document.querySelectorAll(".view").forEach(el => el.classList.toggle("active", el.id === "v-" + v));
   document.querySelectorAll("#deskNav .nav-item, #mobNav button").forEach(b => b.classList.toggle("active", b.dataset.v === v));
   document.getElementById("pageTitle").textContent = VIEW_TITLES[v] || "控制台";
+  if (liveStreamActive) attachLiveStreamToActiveView(v);
   window.scrollTo({top: 0, behavior: "instant"});
 }
 window.switchMobTab = goView;
@@ -1353,20 +1354,52 @@ function toggleRoiOverlay() {
   if (btn) btn.textContent = showRoiBox ? "隐藏 ROI 框" : "显示 ROI 框";
 }
 
+function attachLiveStreamToActiveView(viewName) {
+  const vimg = document.getElementById("vehCamImg");
+  const oimg = document.getElementById("ovCamImg");
+  const curV = viewName || (document.querySelector(".view.active")?.id || "v-overview").replace("v-", "");
+  const streamUrl = "/api/v1/camera/stream?fps=15&t=" + Date.now();
+  const snapUrl = "/api/v1/snapshots/latest_road.jpg?t=" + Date.now();
+  if (curV === "vehicle") {
+    if (oimg) oimg.src = snapUrl;
+    if (vimg) { vimg.src = streamUrl; vimg.style.display = "block"; const emp = document.getElementById("vehCamEmpty"); if (emp) emp.style.display = "none"; }
+  } else if (curV === "overview") {
+    if (vimg) vimg.src = snapUrl;
+    if (oimg) { oimg.src = streamUrl; oimg.style.display = "block"; const oemp = document.getElementById("ovCamEmpty"); if (oemp) oemp.style.display = "none"; }
+  } else {
+    if (vimg) vimg.src = snapUrl;
+    if (oimg) oimg.src = snapUrl;
+  }
+}
+
 function toggleLiveFeed() {
   const btn = document.getElementById("vehLiveBtn");
-  if (liveFeedTimer) {
-    clearInterval(liveFeedTimer);
-    liveFeedTimer = null;
-    if (btn) { btn.textContent = "开启实时回传 (2.5s)"; btn.className = ""; }
-    toast("已停止连续画面回传");
+  const ovBtn = document.getElementById("ovLiveBtn");
+  const vimg = document.getElementById("vehCamImg");
+  const oimg = document.getElementById("ovCamImg");
+  if (liveStreamActive) {
+    liveStreamActive = false;
+    if (btn) { btn.textContent = "开启高清实时流 (15fps)"; btn.className = ""; }
+    if (ovBtn) { ovBtn.textContent = "实时流 15fps"; ovBtn.className = "sm"; }
+    const sb = document.getElementById("vehCamSeqBadge");
+    if (sb) sb.textContent = `SEQ #${Math.max(0, lastSnapSeq)}`;
+    const oMeta = document.getElementById("ovCamMeta");
+    if (oMeta) oMeta.textContent = "已暂停实时流";
+    if (vimg) vimg.src = "/api/v1/snapshots/latest_road.jpg?t=" + Date.now();
+    if (oimg) oimg.src = "/api/v1/snapshots/latest_road.jpg?t=" + Date.now();
+    toast("已停止高清实时流（3秒后自动释放镜头）");
   } else {
-    refreshCamPreviewVeh(true);
-    liveFeedTimer = setInterval(() => {
-      if (!liveFeedBusy) refreshCamPreviewVeh(true);
-    }, 2500);
-    if (btn) { btn.textContent = "停止实时回传中..."; btn.className = "ok"; }
-    toast("已开启团子后置镜头连续画面回传 (2.5s/帧)");
+    liveStreamActive = true;
+    attachLiveStreamToActiveView();
+    if (btn) { btn.textContent = "停止实时流 (LIVE 15fps)"; btn.className = "ok"; }
+    if (ovBtn) { ovBtn.textContent = "LIVE · 停止"; ovBtn.className = "sm ok"; }
+    const lb = document.getElementById("vehCamLinkBadge");
+    if (lb) lb.textContent = `${detectLinkLabel()} · LIVE`;
+    const sb = document.getElementById("vehCamSeqBadge");
+    if (sb) sb.textContent = "LIVE 15FPS";
+    const oMeta = document.getElementById("ovCamMeta");
+    if (oMeta) oMeta.textContent = "LIVE 15FPS";
+    toast("已开启团子后置镜头 15fps 高清实时流（拍照识别毫秒级零卡顿）");
   }
 }
 
@@ -1378,7 +1411,9 @@ async function realCameraScanVeh() {
     const hr = data && data.hazard_result;
     const url = (data && data.snapshot_url) ? data.snapshot_url : "/api/v1/camera/preview";
     lastSnapSeq = (data && data.snapshot_seq) || (lastSnapSeq + 1);
-    applyCameraImageToViews(url, hr ? `${hr.label_zh} · ${hr.latency_ms}ms` : "实拍完成", lastSnapSeq);
+    if (!liveStreamActive) {
+      applyCameraImageToViews(url, hr ? `${hr.label_zh} · ${hr.latency_ms}ms` : "实拍完成", lastSnapSeq);
+    }
     if (hr) {
       document.getElementById("vehCamMeta").textContent = `实拍结果：${hr.label_zh} · 耗时 ${hr.latency_ms}ms · 引擎 ${hr.engine} — ${hr.detail}`;
     }
@@ -1638,7 +1673,9 @@ async function refreshState() {
     const seq = Number(pt.snapshot_seq || 0);
     if (snap && seq > 0 && seq !== lastSnapSeq) {
       lastSnapSeq = seq;
-      applyCameraImageToViews(snap, pt.last_summary || "自动巡检同步", seq, pt.last_capture_bytes);
+      if (!liveStreamActive) {
+        applyCameraImageToViews(snap, pt.last_summary || "自动巡检同步", seq, pt.last_capture_bytes);
+      }
       if (pt.last_summary) {
         const metaEl = document.getElementById("vehCamMeta");
         if (metaEl) metaEl.textContent = `最新巡检/实拍：${pt.last_summary} · 引擎 ${pt.last_engine || "-"}`;

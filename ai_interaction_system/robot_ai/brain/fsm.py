@@ -120,6 +120,7 @@ class InteractionOrchestrator:
         cfg: Dict[str, Any],
         esp32_transport: Optional[Any] = None,
         camera_capture_fn: Optional[Callable[[], Optional[bytes]]] = None,
+        camera_stream_fn: Optional[Callable[[float], Any]] = None,
         enable_watchdog: bool = True,
     ) -> None:
         self.cfg = cfg
@@ -137,6 +138,7 @@ class InteractionOrchestrator:
         self.speech_engine = SpeechEngine(cfg)
         self.esp32_transport = esp32_transport
         self.camera_capture_fn = camera_capture_fn
+        self.camera_stream_fn = camera_stream_fn
 
         base_root = Path(__file__).resolve().parent.parent.parent
         snap_dir_cfg = cfg.get("camera", {}).get("save_dir", "./cache/snapshots")

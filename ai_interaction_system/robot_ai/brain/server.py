@@ -167,6 +167,74 @@ class GX10BrainServer:
                         }
                     )
                     return
+                if path == "/api/v1/camera/stream":
+                    fps_q = float(query.get("fps", ["15"])[0])
+                    if orch.remote_camera_url.strip():
+                        # 若配置了远程松果相机源，则直接转发远程 MJPEG 流
+                        remote = orch.remote_camera_url.strip().rstrip("/")
+                        if not remote.endswith("/api/v1/camera/stream"):
+                            remote = f"{remote}/api/v1/camera/stream?fps={fps_q}"
+                        try:
+                            from robot_ai.net_utils import urlopen_smart
+
+                            with urlopen_smart(remote, timeout=15.0) as rr:
+                                self.send_response(HTTPStatus.OK)
+                                self.send_header(
+                                    "Content-Type",
+                                    rr.headers.get("Content-Type", "multipart/x-mixed-replace; boundary=frame"),
+                                )
+                                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                                self.send_header("Access-Control-Allow-Origin", "*")
+                                self.end_headers()
+                                while True:
+                                    chunk = rr.read(8192)
+                                    if not chunk:
+                                        break
+                                    self.wfile.write(chunk)
+                                    self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+                        except Exception as exc:
+                            logger.debug("远程相机流转发结束: %s", exc)
+                        return
+
+                    if orch.camera_stream_fn is None:
+                        # 兜底：无流函数时用单帧抓拍按 ~6fps 推送
+                        def _fallback_iter():
+                            import time as _t
+
+                            while True:
+                                jpg = orch.capture_live_preview_jpeg()
+                                if jpg:
+                                    yield jpg
+                                _t.sleep(0.18)
+
+                        frame_iter = _fallback_iter()
+                    else:
+                        frame_iter = orch.camera_stream_fn(fps_q)
+
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    try:
+                        for jpg in frame_iter:
+                            if not jpg:
+                                continue
+                            hdr = (
+                                b"--frame\r\n"
+                                b"Content-Type: image/jpeg\r\n"
+                                + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                            )
+                            self.wfile.write(hdr)
+                            self.wfile.write(jpg)
+                            self.wfile.write(b"\r\n")
+                            self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    return
                 if path == "/api/v1/camera/preview":
                     jpeg = orch.capture_live_preview_jpeg()
                     if jpeg:
