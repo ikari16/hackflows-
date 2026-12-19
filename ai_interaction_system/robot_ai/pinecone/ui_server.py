@@ -326,14 +326,63 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
 </head>
 <body>
   <div class="nav">
-    <h1 style="font-size:19px;">车主设置 · 模型商 / 下车清单 / Muse & 导航</h1>
+    <h1 style="font-size:19px;">车主设置 · 唤醒词 / 模型商 / 下车清单 / Muse & 导航</h1>
     <div style="display:flex;gap:8px;">
+      <a href="/tuanzi">四皮肤动态屏</a>
       <a href="/face">纯享副驾屏</a>
       <a href="/director">导演遥控台</a>
       <a href="/journal">出行手账</a>
     </div>
   </div>
   <div class="toast" id="toast"></div>
+
+  <div class="card" style="border-color:rgba(0,225,210,0.35);">
+    <h2>0. 🎙 自定义语音唤醒词（默认「团子」· 板端 NPU 离线防旁人闲聊误触发）</h2>
+    <div style="font-size:12px;color:#93B7DB;margin-bottom:8px;" id="wakeRuntimeBar">状态加载中...</div>
+    <div class="grid">
+      <div>
+        <label>语音触发模式</label>
+        <select id="wakeMode" onchange="saveWakeConfig()">
+          <option value="wake_word">语音词唤醒（推荐 · 离线 NPU 听「团子」，旁人闲聊 0 误触）</option>
+          <option value="tap_talk">点按对讲（待机硬件静音，点松果屏幕说话）</option>
+          <option value="always_on">常开对话（安静车内连续收音）</option>
+        </select>
+      </div>
+      <div>
+        <label>唤醒词判定灵敏度（越低越灵敏，越高越防误触）</label>
+        <select id="wakeThreshold" onchange="saveWakeConfig()">
+          <option value="0.20">极灵敏 (0.20 · 轻声即可唤醒)</option>
+          <option value="0.30">标准推荐 (0.30 · 展厅/车内均衡)</option>
+          <option value="0.45">严格防误触 (0.45 · 极吵环境推荐)</option>
+          <option value="0.60">超严格 (0.60 · 需近距离清晰吐字)</option>
+        </select>
+      </div>
+      <div>
+        <label>单次唤醒静默休眠时间</label>
+        <select id="wakeTimeout" onchange="saveWakeConfig()">
+          <option value="15">15 秒无人说话自动休眠</option>
+          <option value="24">24 秒（推荐 · 对话自动续期）</option>
+          <option value="45">45 秒长对话窗口</option>
+        </select>
+      </div>
+      <div>
+        <label>自定义添加任意中文触发词（支持多个词用逗号隔开，至少2字）</label>
+        <div style="display:flex;gap:6px;">
+          <input id="newWakeWordInput" placeholder="如：团子、灭霸、塔菲、小宝贝、车机醒醒" onkeydown="if(event.key==='Enter')addWakeWord()" />
+          <button class="primary" onclick="addWakeWord()">添加</button>
+        </div>
+      </div>
+    </div>
+    <label style="margin-top:10px;">当前生效的语音触发词（已自动编译为 NPU 拼音，点击 × 删除）：</label>
+    <div class="chip-row" id="wakeWordsList"></div>
+    <label>一键快捷添加常用词：</label>
+    <div class="chip-row" id="wakePresetRow"></div>
+    <div class="btn-row">
+      <button class="primary" onclick="wakeManualAction('wake')">🎙 立即手动唤醒说话</button>
+      <button onclick="wakeManualAction('sleep')">🔇 结束对话回待机</button>
+      <button onclick="resetWakeWords()">恢复默认（团子）</button>
+    </div>
+  </div>
 
   <div class="card">
     <h2>1. 下车防遗忘物品清单 & 待办事项（默认常带自由编辑 + 对话自动记临时物品）</h2>
@@ -433,6 +482,7 @@ async function loadAll() {
   document.getElementById("webhookUrl").value = settingsData.muse_agent?.webhook_url || "";
   document.getElementById("originCity").value = settingsData.navigation?.origin_city || "杭州";
   if (settingsData.reminders) renderReminders(settingsData.reminders);
+  if (settingsData.wake_words) renderWakeWords(settingsData.wake_words);
 
   const sel = document.getElementById("activeProvider");
   sel.innerHTML = "";
@@ -558,6 +608,118 @@ async function testProvider(pid) {
   })).json();
   showToast(data.ok ? `连通成功 (${data.model})：${data.sample}` : `失败：${data.error}`, !data.ok);
 }
+
+function renderWakeWords(w) {
+  if (!w) return;
+  document.getElementById("wakeMode").value = w.mode || "wake_word";
+  const thr = Number(w.threshold || 0.30);
+  const thrSel = document.getElementById("wakeThreshold");
+  let bestOpt = "0.30", bestDiff = 99;
+  for (const o of thrSel.options) {
+    const d = Math.abs(Number(o.value) - thr);
+    if (d < bestDiff) { bestDiff = d; bestOpt = o.value; }
+  }
+  thrSel.value = bestOpt;
+  document.getElementById("wakeTimeout").value = String(w.session_timeout_sec || 24);
+
+  const rt = w.runtime || {};
+  const stMap = {
+    standby: rt.kws_ready ? "🟢 NPU 离线唤醒词监听中（旁人闲聊 0 误触）" : "🟡 NPU 唤醒引擎启动中...",
+    connecting: "🟠 唤醒词已命中！正在连接 MiniCPM-o 5 实时语音...",
+    listening: `🟢 正在实时聆听对话中（剩余 ${rt.remaining_sec || 0} 秒，说话自动续期）`,
+    tap_standby: "🔇 点按对讲静音待机中（点松果屏幕左上角说话）",
+    always_on: "🎙 常开对话模式在线中",
+  };
+  const lastTxt = rt.last_triggered_word ? ` | 上次触发：「${rt.last_triggered_word}」` : "";
+  document.getElementById("wakeRuntimeBar").textContent = (stMap[rt.wake_status] || "待机中") + lastTxt;
+
+  const compiled = w.compiled || [];
+  document.getElementById("wakeWordsList").innerHTML = compiled.map(it => `
+    <span class="chip" style="border-color:${it.valid ? '#00D8C8' : '#FF5A5A'};">
+      <strong>${it.word}</strong>
+      <span style="font-size:11px;color:#7EDBFF;">(${it.pinyin || '无法编译'})</span>
+      <a href="javascript:void(0)" style="color:#FF8C8C;text-decoration:none;margin-left:2px;" onclick="removeWakeWord('${it.word}')">×</a>
+    </span>
+  `).join("");
+
+  const activeSet = new Set(w.words || []);
+  document.getElementById("wakePresetRow").innerHTML = (w.presets || []).map(p => `
+    <button style="padding:4px 10px;font-size:12px;${activeSet.has(p) ? 'background:#11463A;border-color:#2BE595;' : ''}" onclick="togglePresetWake('${p}')">${activeSet.has(p) ? '✓ ' : '+ '}${p}</button>
+  `).join("");
+}
+
+async function saveWakeConfig() {
+  const res = await fetch("/api/v1/wake_words", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      mode: document.getElementById("wakeMode").value,
+      threshold: Number(document.getElementById("wakeThreshold").value),
+      session_timeout_sec: Number(document.getElementById("wakeTimeout").value)
+    })
+  });
+  const data = await res.json();
+  renderWakeWords(data);
+  showToast("语音唤醒配置已热更新，松果板端 0.5 秒内自动生效！");
+}
+
+async function addWakeWord() {
+  const inp = document.getElementById("newWakeWordInput");
+  const word = inp.value.trim();
+  if (!word) return;
+  const res = await fetch("/api/v1/wake_words", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action: "add", word})
+  });
+  const data = await res.json();
+  if (!data.ok && data.error) { showToast(data.error, true); return; }
+  inp.value = "";
+  renderWakeWords(data);
+  showToast(`已添加自定义触发词「${word}」，NPU 正在热重载！`);
+}
+
+async function removeWakeWord(word) {
+  const data = await (await fetch("/api/v1/wake_words", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action: "remove", word})
+  })).json();
+  renderWakeWords(data);
+  showToast(`已移除触发词「${word}」`);
+}
+
+async function togglePresetWake(word) {
+  const data = await (await fetch("/api/v1/wake_words", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action: "toggle", word})
+  })).json();
+  renderWakeWords(data);
+  showToast(`已更新唤醒词「${word}」`);
+}
+
+async function resetWakeWords() {
+  const data = await (await fetch("/api/v1/wake_words", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action: "reset_default"})
+  })).json();
+  renderWakeWords(data);
+  showToast("已恢复默认唤醒词「团子」！", false);
+}
+
+async function wakeManualAction(action) {
+  const data = await (await fetch("/api/v1/wake_words/action", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action})
+  })).json();
+  renderWakeWords(data);
+  showToast(action === "wake" ? "已发送立即唤醒指令，请听松果提示音！" : "已结束对话，回到唤醒词待机");
+}
+
+setInterval(async () => {
+  try {
+    const w = await (await fetch("/api/v1/wake_words")).json();
+    if (w && w.ok) renderWakeWords(w);
+  } catch (e) {}
+}, 2500);
+
 loadAll();
 </script>
 </body>

@@ -375,6 +375,28 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         ) as r:
             self.assertEqual(r.read()[:4], b"\x89PNG")
 
+        # 6. 验证默认语音唤醒词「团子」与用户自定义唤醒词增删/热更新/拼音编译
+        wk0 = self._ui_get_json("/api/v1/wake_words")
+        self.assertTrue(wk0["ok"])
+        self.assertIn("团子", wk0["words"])
+        self.assertEqual(wk0["compiled"][0]["pinyin"], "tuan2 zi3")
+        self.assertEqual(wk0["mode"], "wake_word")
+
+        wk_add = self._ui_post_json("/api/v1/wake_words", {"action": "add", "word": "紫金灭霸,小宝贝"})
+        self.assertTrue(wk_add["ok"])
+        self.assertIn("紫金灭霸", wk_add["words"])
+        self.assertIn("小宝贝", wk_add["words"])
+        self.assertGreater(wk_add["version"], wk0["version"])
+
+        wk_del = self._ui_post_json("/api/v1/wake_words", {"action": "remove", "word": "小宝贝"})
+        self.assertNotIn("小宝贝", wk_del["words"])
+
+        wk_act = self._ui_post_json("/api/v1/wake_words/action", {"action": "wake"})
+        self.assertEqual(wk_act["runtime"]["manual_action"], "wake")
+
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}/settings", timeout=5.0) as r:
+            self.assertIn("自定义语音唤醒词", r.read().decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

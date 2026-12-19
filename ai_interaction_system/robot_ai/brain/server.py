@@ -92,6 +92,9 @@ class GX10BrainServer:
                 if path == "/api/v1/reminders":
                     self._send_json(orch.reminders.get_state())
                     return
+                if path == "/api/v1/wake_words":
+                    self._send_json(orch.wake_words.get_state())
+                    return
                 if path == "/api/v1/muse":
                     self._send_json({"ok": True, **orch.muse.get_state()})
                     return
@@ -280,6 +283,18 @@ class GX10BrainServer:
 
                 if path == "/api/v1/drowsy":
                     self._send_json(orch.trigger_drowsy(synthesize_audio=synth))
+                    return
+
+                if path == "/api/v1/wake_words":
+                    self._send_json(orch.wake_words.update(body))
+                    return
+
+                if path == "/api/v1/wake_words/action":
+                    self._send_json(orch.wake_words.request_manual_action(str(body.get("action", "wake"))))
+                    return
+
+                if path == "/api/v1/wake_words/runtime":
+                    self._send_json(orch.wake_words.report_runtime(body))
                     return
 
                 if path == "/api/v1/settings":

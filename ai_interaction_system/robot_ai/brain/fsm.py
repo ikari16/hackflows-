@@ -26,6 +26,7 @@ from robot_ai.brain.persona import (
 from robot_ai.brain.reminders import ParkingReminderManager
 from robot_ai.brain.speech_providers import SpeechEngine, estimate_speech_duration_sec
 from robot_ai.config_loader import save_runtime_profile
+from robot_ai.pinecone.wake_words import WakeWordManager
 from robot_ai.protocol.schemas import (
     Emotion,
     Esp32CommandFrame,
@@ -81,6 +82,8 @@ class InteractionOrchestrator:
         rem_path_cfg = cfg.get("reminders", {}).get("store_path", "./config/reminders.json")
         rem_path = Path(rem_path_cfg) if Path(rem_path_cfg).is_absolute() else (base_root / rem_path_cfg)
         self.reminders = ParkingReminderManager(store_path=rem_path)
+        wake_path = rem_path.parent / "wake_words.json"
+        self.wake_words = WakeWordManager(store_path=wake_path)
         self.nav = NavigationCollaborator(cfg)
         self.muse = MusePersonalAgent(cfg, nav=self.nav)
         self.hazard_detector = DistantHazardDetector(self.llm_engine)
@@ -1131,6 +1134,7 @@ class InteractionOrchestrator:
                     "webhook_configured": bool(self.muse.webhook_url),
                 },
                 "reminders": self.reminders.get_state(),
+                "wake_words": self.wake_words.get_state(),
             }
 
     def update_settings(self, patch: Dict[str, Any], persist: bool = True) -> Dict[str, Any]:
@@ -1218,6 +1222,7 @@ class InteractionOrchestrator:
                 "sensor": self.sensor.__dict__,
                 "muse": self.muse.get_state(),
                 "reminders": self.reminders.get_state(),
+                "wake_words": self.wake_words.get_state(),
                 "navigation": self.nav.active_trip,
                 "active_hazard": self.active_hazard,
                 "last_esp32_frame": (
