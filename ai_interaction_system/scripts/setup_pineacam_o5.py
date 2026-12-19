@@ -33,7 +33,8 @@ def generate_o5_config(
     amap_key: str = "",
     voice: str = "builtin:zh-female-bright.wav",
     output_volume: Optional[int] = None,
-    auto_start: bool = False,
+    auto_start: bool = True,
+    display_feeder_path: str = "/root/starcone/scripts/starcone_display_feeder.py",
 ) -> dict:
     cfg = copy.deepcopy(base_cfg)
 
@@ -67,6 +68,10 @@ def generate_o5_config(
     custom = tools.setdefault("custom", {})
     custom["http"] = build_o5_custom_http_tools(starcone_url)
 
+    if display_feeder_path:
+        dev = cfg.setdefault("device", {})
+        dev["displayFeederPath"] = display_feeder_path
+
     return cfg
 
 
@@ -79,7 +84,8 @@ def main() -> None:
     parser.add_argument("--voice", type=str, default="builtin:zh-female-bright.wav", help="O5 内置音色")
     parser.add_argument("--volume", type=int, default=None, help="可选：覆盖默认 AEC 校准音量")
     parser.add_argument("--enable-background", action="store_true", help="开启后台多步委派（需在 /settings 配好支持 FC 的模型商或 GX10）")
-    parser.add_argument("--auto-start", action="store_true", help="进入 O5 Harness 应用自动开始会话")
+    parser.add_argument("--no-auto-start", action="store_true", help="关闭进入 O5 自动开始会话")
+    parser.add_argument("--default-ui", action="store_true", help="使用 O5 原厂拍摄预览界面（不替换为团子四皮肤）")
     args = parser.parse_args()
 
     if args.example.exists():
@@ -96,7 +102,8 @@ def main() -> None:
         amap_key=args.amap_key,
         voice=args.voice,
         output_volume=args.volume,
-        auto_start=args.auto_start,
+        auto_start=not args.no_auto_start,
+        display_feeder_path="" if args.default_ui else "/root/starcone/scripts/starcone_display_feeder.py",
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
