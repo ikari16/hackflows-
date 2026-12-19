@@ -296,6 +296,17 @@ class GX10BrainServer:
                 if path == "/api/v1/mcp/state":
                     self._send_json(orch.mcp_hub.get_state())
                     return
+                if path == "/api/v1/weather":
+                    city = query.get("city", [""])[0]
+                    w = orch.weather.query_weather(
+                        city or (orch.nav.active_trip or {}).get("destination") or orch.nav.origin_city
+                    )
+                    orch.last_weather = w
+                    self._send_json(w)
+                    return
+                if path == "/api/v1/timers":
+                    self._send_json(orch.get_timers_state())
+                    return
                 if path == "/api/v1/harness/tools":
                     self._send_json({"ok": True, "http": build_o5_custom_http_tools()})
                     return
@@ -490,6 +501,14 @@ class GX10BrainServer:
 
                 if path == "/api/v1/mcp/channels/test":
                     self._send_json(orch.mcp_hub.test_robot_channel(str(body.get("id", ""))))
+                    return
+
+                if path == "/api/v1/timers":
+                    tm = orch.schedule_timer(
+                        delay_sec=float(body.get("delay_sec", 60)),
+                        message=str(body.get("message", "服务区休息提醒")),
+                    )
+                    self._send_json({"ok": True, "timer": tm, **orch.get_timers_state()})
                     return
 
                 if path == "/api/v1/nav/route":

@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from robot_ai.brain.llm_providers import extract_json_object
 from robot_ai.net_utils import urlopen_smart
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,14 @@ MCP_PRESET_TEMPLATES: List[Dict[str, Any]] = [
 ]
 
 ROBOT_CHANNEL_TEMPLATES: List[Dict[str, Any]] = [
+    {
+        "platform": "feishu_user",
+        "label": "飞书个人账号直发（本人身份）",
+        "url_placeholder": "填入飞书 User Access Token（如 u-xxxx，发出的消息显示为你本人头像）",
+        "secret_label": "自定义 API 地址（留空默认官方 open.feishu.cn）",
+        "extra_label": "接收方 ID（群聊 oc_xxx / 好友 ou_xxx / 邮箱）",
+        "desc": "以你的真实飞书个人身份直接给好友或群发消息，非机器人头像",
+    },
     {
         "platform": "feishu",
         "label": "飞书群机器人",
@@ -648,6 +657,161 @@ class CloudMCPAndRobotHub:
             out[first_key] = summary_text
         return out
 
+    def plan_mcp_tool_with_llm(
+        self,
+        utterance: str,
+        llm_engine: Optional[Any] = None,
+        context_hint: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """MCP 智能大脑：让大模型根据全部动态发现的 MCP 工具 Schema 自动选工具并精准填参."""
+        with self._lock:
+            catalog: List[Dict[str, Any]] = []
+            for srv in self.mcp_servers:
+                if not srv.get("enabled", True):
+                    continue
+                for t in srv.get("tools") or []:
+                    props = (t.get("inputSchema") or {}).get("properties") or {}
+                    catalog.append(
+                        {
+                            "server_id": srv["id"],
+                            "server_name": srv["name"],
+                            "tool_name": t["name"],
+                            "desc": str(t.get("description", ""))[:120],
+                            "params": list(props.keys())[:10],
+                        }
+                    )
+        if not catalog:
+            return None
+
+        # 优先尝试在线大模型智能规划（若无在线模型商则无缝降级本地语义匹配）
+        if llm_engine is not None and hasattr(llm_engine, "_build_candidate_chain"):
+            candidates = llm_engine._build_candidate_chain(require_vision=False)
+            if candidates:
+                sys_prompt = (
+                    "你是车载 AI 副驾的 MCP 工具路由大脑。给定用户语音指令与当前已连接的 MCP 工具清单，"
+                    "仅当清单里确实有工具能解决该指令时，选择最合适的一个并提取精准参数。\n"
+                    "严格输出单行 JSON：\n"
+                    '{"matched":true,"server_id":"...","tool_name":"...","arguments":{},"title":"简短中文动作标题"}\n'
+                    '若没有合适工具，输出 {"matched":false}。'
+                )
+                user_msg = (
+                    f"用户指令：{utterance}\n"
+                    + (f"上下文：{context_hint}\n" if context_hint else "")
+                    + f"可用 MCP 工具清单：{json.dumps(catalog[:24], ensure_ascii=False)}"
+                )
+                for provider in candidates[:2]:
+                    try:
+                        payload = {
+                            "model": provider.model,
+                            "messages": [
+                                {"role": "system", "content": sys_prompt},
+                                {"role": "user", "content": user_msg},
+                            ],
+                            "temperature": 0.1,
+                            "max_tokens": 220,
+                        }
+                        headers = {"Content-Type": "application/json"}
+                        if provider.api_key:
+                            headers["Authorization"] = f"Bearer {provider.api_key}"
+                        req = urllib.request.Request(
+                            f"{provider.base_url}/chat/completions",
+                            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            headers=headers,
+                            method="POST",
+                        )
+                        with urlopen_smart(req, timeout=min(5.0, provider.timeout_sec)) as resp:
+                            data = json.loads(resp.read().decode("utf-8"))
+                        content = str(data["choices"][0]["message"]["content"])
+                        parsed = extract_json_object(content) or {}
+                        if parsed.get("matched") and parsed.get("server_id") and parsed.get("tool_name"):
+                            valid = next(
+                                (
+                                    c
+                                    for c in catalog
+                                    if c["server_id"] == parsed["server_id"] and c["tool_name"] == parsed["tool_name"]
+                                ),
+                                None,
+                            )
+                            if valid is not None:
+                                return {
+                                    "server_id": valid["server_id"],
+                                    "server_name": valid["server_name"],
+                                    "tool_name": valid["tool_name"],
+                                    "arguments": parsed.get("arguments")
+                                    if isinstance(parsed.get("arguments"), dict)
+                                    else {},
+                                    "title": str(parsed.get("title") or f"{valid['server_name']} · {valid['tool_name']}"),
+                                    "planner": f"llm:{provider.provider_id}",
+                                }
+                        return None
+                    except Exception as exc:
+                        logger.debug("MCP LLM 智能路由 [%s] 回退: %s", provider.provider_id, exc)
+
+        # 离线兜底：使用本地多关键词语义匹配
+        return self.find_direct_mcp_tool_for_utterance(utterance)
+
+    def summarize_mcp_result_for_voice(
+        self,
+        title: str,
+        raw_text: str,
+        llm_engine: Optional[Any] = None,
+    ) -> str:
+        """将 MCP 返回的冗长 JSON / Markdown 浓缩成 1~2 句适合开车听的自然中文口语摘要."""
+        cleaned = str(raw_text or "").strip()
+        if not cleaned:
+            return f"已完成「{title}」。"
+
+        # 较长或 JSON 形态的返回，若有在线模型则直接口语提炼
+        if len(cleaned) > 75 and llm_engine is not None and hasattr(llm_engine, "_build_candidate_chain"):
+            candidates = llm_engine._build_candidate_chain(require_vision=False)
+            if candidates:
+                for provider in candidates[:1]:
+                    try:
+                        payload = {
+                            "model": provider.model,
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": "你是车载语音播报助理。请把下面的工具返回结果浓缩为 1~2 句自然口语中文（不超过 55 字，不要读出 JSON 符号、URL 或代码）。",
+                                },
+                                {
+                                    "role": "user",
+                                    "content": f"任务：{title}\n工具返回：{cleaned[:900]}",
+                                },
+                            ],
+                            "temperature": 0.2,
+                            "max_tokens": 110,
+                        }
+                        headers = {"Content-Type": "application/json"}
+                        if provider.api_key:
+                            headers["Authorization"] = f"Bearer {provider.api_key}"
+                        req = urllib.request.Request(
+                            f"{provider.base_url}/chat/completions",
+                            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            headers=headers,
+                            method="POST",
+                        )
+                        with urlopen_smart(req, timeout=min(4.5, provider.timeout_sec)) as resp:
+                            data = json.loads(resp.read().decode("utf-8"))
+                        summary = str(data["choices"][0]["message"]["content"]).strip()
+                        if summary:
+                            return summary[:110]
+                    except Exception as exc:
+                        logger.debug("MCP 返回口语浓缩降级: %s", exc)
+
+        # 确定性本地清理（去 JSON 括号与冗余空白，直接可口播）
+        compact = cleaned
+        try:
+            obj = json.loads(cleaned)
+            if isinstance(obj, dict):
+                parts = [f"{k}:{v}" for k, v in list(obj.items())[:4] if v not in (None, "", [], {})]
+                if parts:
+                    compact = "，".join(parts)
+        except Exception:
+            pass
+        compact = " ".join(compact.replace("{", "").replace("}", "").replace('"', "").split())
+        return compact[:72] + ("…" if len(compact) > 72 else "")
+
     def find_direct_mcp_tool_for_utterance(self, utterance: str) -> Optional[Dict[str, Any]]:
         """泛化能力：当用户说出未内置的任意 App/平台指令时，自动从已连接的 MCP 工具库中匹配."""
         u = utterance.strip().lower()
@@ -764,7 +928,32 @@ class CloudMCPAndRobotHub:
             target_url = url
             body_bytes: bytes
 
-            if platform == "feishu":
+            if platform == "feishu_user":
+                # 飞书个人身份直发 API（使用 User Access Token，消息显示为你本人真实头像与姓名！）
+                token = url.replace("Bearer ", "").strip()
+                receive_id = extra.strip()
+                if not receive_id:
+                    raise ValueError("飞书个人账号直发需在扩展参数填写接收方 ID（群聊 oc_xxx 或好友 ou_xxx）")
+                if receive_id.startswith("oc_"):
+                    rid_type = "chat_id"
+                elif receive_id.startswith("on_"):
+                    rid_type = "union_id"
+                elif "@" in receive_id:
+                    rid_type = "email"
+                else:
+                    rid_type = "open_id"
+                base_api = secret.strip() or "https://open.feishu.cn/open-apis/im/v1/messages"
+                sep = "&" if "?" in base_api else "?"
+                target_url = f"{base_api}{sep}receive_id_type={rid_type}"
+                headers["Authorization"] = f"Bearer {token}"
+                payload = {
+                    "receive_id": receive_id,
+                    "msg_type": "text",
+                    "content": json.dumps({"text": content}, ensure_ascii=False),
+                }
+                body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+            elif platform == "feishu":
                 payload: Dict[str, Any] = {
                     "msg_type": "text",
                     "content": {"text": full_text},
@@ -982,8 +1171,8 @@ class CloudMCPAndRobotHub:
             "id": ch["id"],
             "name": ch["name"],
             "platform": ch["platform"],
-            "url_preview": _mask_secret(ch["url"]) if ch["platform"] in ("telegram", "pushplus") else ch["url"],
-            "url": ch["url"] if ch["platform"] not in ("telegram", "pushplus") else "",
+            "url_preview": _mask_secret(ch["url"]) if ch["platform"] in ("telegram", "pushplus", "feishu_user") else ch["url"],
+            "url": ch["url"] if ch["platform"] not in ("telegram", "pushplus", "feishu_user") else "",
             "has_secret": bool(ch.get("secret")),
             "secret_masked": _mask_secret(ch.get("secret", "")),
             "extra": ch.get("extra", ""),

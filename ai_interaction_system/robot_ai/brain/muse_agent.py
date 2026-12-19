@@ -35,10 +35,12 @@ class MusePersonalAgent:
         cfg: Dict[str, Any],
         nav: NavigationCollaborator,
         mcp_hub: Optional[CloudMCPAndRobotHub] = None,
+        llm_engine: Optional[Any] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.nav = nav
         self.mcp_hub = mcp_hub
+        self.llm_engine = llm_engine
         self.webhook_url: str = ""
         self.webhook_type: str = "auto"  # auto | feishu | wecom | dingtalk | bark | generic
         self.pending_task: Optional[Dict[str, Any]] = None
@@ -274,16 +276,19 @@ class MusePersonalAgent:
                 summary=f"{item} · {eta_str} 备餐",
             )
 
-        # 6. 万能泛化：动态匹配用户接入的任意外部云端 MCP 工具（支持千款 App/生态！）
+        # 6. 万能泛化：使用 MCP 智能大脑（LLM 动态选工具+填参，离线降级语义匹配）对接任意外部互联网 App！
         if self.mcp_hub is not None:
-            matched = self.mcp_hub.find_direct_mcp_tool_for_utterance(cleaned)
+            ctx = f"当前目的地:{dest_name} 预计到达:{eta_str}"
+            matched = self.mcp_hub.plan_mcp_tool_with_llm(
+                cleaned, llm_engine=self.llm_engine, context_hint=ctx
+            )
             if matched is not None:
                 return self.draft_direct_mcp_task(
                     server_id=matched["server_id"],
                     server_name=matched["server_name"],
                     tool_name=matched["tool_name"],
                     arguments=matched["arguments"],
-                    title=f"{matched['server_name']} · {matched['tool_name']}",
+                    title=str(matched.get("title") or f"{matched['server_name']} · {matched['tool_name']}"),
                 )
 
         return None
@@ -446,7 +451,15 @@ class MusePersonalAgent:
 
         delivery = self._dispatch_cloud_actions(tool, title, content, params)
         mcp_res = delivery.get("mcp_result") or {}
-        mcp_snippet = str(mcp_res.get("text", "")).strip()[:65] if mcp_res.get("ok") else ""
+        mcp_snippet = ""
+        if mcp_res.get("ok"):
+            raw_mcp_txt = str(mcp_res.get("text", "")).strip()
+            if self.mcp_hub is not None and raw_mcp_txt:
+                mcp_snippet = self.mcp_hub.summarize_mcp_result_for_voice(
+                    title, raw_mcp_txt, llm_engine=self.llm_engine
+                )
+            else:
+                mcp_snippet = raw_mcp_txt[:65]
 
         if tool == "send_message":
             receipt = {

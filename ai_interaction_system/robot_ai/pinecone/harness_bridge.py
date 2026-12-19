@@ -170,13 +170,15 @@ def build_o5_custom_http_tools(base_url: str = "http://127.0.0.1:8080") -> List[
         },
         {
             "name": "check_vehicle_and_nav",
-            "description": "规划前往目的地的导航预计到达时间(ETA)、查询沿途加油站服务区，或读取当前车辆 MPU6050 驾驶负荷与平稳度。",
+            "description": "规划前往目的地的导航预计到达时间(ETA)、查询沿途加油站服务区、查询实时城市天气与恶劣气象驾驶建议，或读取当前车辆 MPU6500 驾驶负荷与平稳度。",
             "url": f"{prefix}/check_vehicle_and_nav",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "destination": {"type": "string", "description": "导航目的地名称（可选）"},
                     "query_fuel": {"type": "boolean", "description": "是否查询附近加油站和服务区"},
+                    "query_weather": {"type": "boolean", "description": "是否查询实时天气与行车气象建议"},
+                    "city": {"type": "string", "description": "查询天气的城市名（可选，默认目的地或当前城市）"},
                 },
             },
             "foreground": True,
@@ -290,6 +292,10 @@ def handle_o5_tool_call(
 
     if tool_name == "check_vehicle_and_nav":
         dest = str(args.get("destination", "")).strip()
+        if args.get("query_weather"):
+            city = str(args.get("city", "")).strip() or dest
+            w_res = orch.query_live_weather(city=city, synthesize_audio=False)
+            return {"ok": True, "spoken_reply": w_res["weather"]["speech"], "weather": w_res["weather"]}
         if dest:
             trip = orch.nav.plan_route(dest)
             return {

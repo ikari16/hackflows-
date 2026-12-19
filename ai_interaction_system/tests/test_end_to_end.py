@@ -760,6 +760,84 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         # 清理测试片段
         self._ui_post_json("/api/v1/dashcam/delete", {"clip_id": clip["id"]})
 
+    def test_feishu_personal_account_timer_and_weather_brain(self) -> None:
+        """验证飞书个人账号直发协议、后台到点定时提醒与 MCP 返回口语摘要及天气解析."""
+        import threading
+        import time as _t
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        feishu_user_hits = []
+
+        class MockFeishuUserHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b""
+                feishu_user_hits.append(
+                    {
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization", ""),
+                        "body": json.loads(raw.decode("utf-8")) if raw else {},
+                    }
+                )
+                out = b'{"code":0,"msg":"success"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        srv = HTTPServer(("127.0.0.1", 0), MockFeishuUserHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        try:
+            # 1. 添加飞书个人账号通道 (feishu_user) 并实测本人身份直发
+            add_u = self._ui_post_json(
+                "/api/v1/mcp/channels",
+                {
+                    "platform": "feishu_user",
+                    "name": "我的飞书本人账号",
+                    "url": "u-personal-token-xyz",
+                    "secret": f"http://127.0.0.1:{port}/open-apis/im/v1/messages",
+                    "extra": "oc_family_chat_001",
+                    "tags": "self,family",
+                },
+            )
+            self.assertTrue(add_u["ok"])
+            self.assertNotIn("u-personal-token-xyz", json.dumps(add_u["channel"]))
+            test_u = self._ui_post_json("/api/v1/mcp/channels/test", {"id": add_u["channel"]["id"]})
+            self.assertTrue(test_u["ok"])
+            self.assertIn("receive_id_type=chat_id", feishu_user_hits[-1]["path"])
+            self.assertEqual(feishu_user_hits[-1]["auth"], "Bearer u-personal-token-xyz")
+            self.assertEqual(feishu_user_hits[-1]["body"]["receive_id"], "oc_family_chat_001")
+
+            # 2. 语音设定 1 秒后定时提醒 -> 后台自动到点触发并推送至个人账号
+            tm_res = self._ui_post_json(
+                "/api/v1/interact/text",
+                {"text": "1秒后提醒我前方进服务区休息", "synthesize_audio": False},
+            )
+            self.assertTrue(tm_res["ok"])
+            self.assertIn("timer", tm_res)
+            _t.sleep(1.4)
+            self.assertGreaterEqual(len(feishu_user_hits), 2)
+            self.assertIn("前方进服务区休息", feishu_user_hits[-1]["body"]["content"])
+
+            # 3. 天气城市抽取 + MCP 返回 JSON 口语浓缩验证
+            self.assertEqual(self.orch.weather.extract_city_from_text("查一下北京今天下不下雨"), "北京")
+            spoken = self.orch.mcp_hub.summarize_mcp_result_for_voice(
+                "查天气", '{"city":"杭州","temp":"18C","advice":"视野良好"}'
+            )
+            self.assertNotIn("{", spoken)
+            self.assertIn("杭州", spoken)
+
+            self._ui_post_json("/api/v1/mcp/channels/delete", {"id": add_u["channel"]["id"]})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

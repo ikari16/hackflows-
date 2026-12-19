@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import copy
 import logging
+import re
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -27,6 +29,7 @@ from robot_ai.brain.persona import (
 )
 from robot_ai.brain.reminders import ParkingReminderManager
 from robot_ai.brain.speech_providers import SpeechEngine, estimate_speech_duration_sec
+from robot_ai.brain.weather import LiveWeatherService
 from robot_ai.config_loader import save_runtime_profile
 from robot_ai.pinecone.wake_words import WakeWordManager
 from robot_ai.protocol.schemas import (
@@ -157,7 +160,12 @@ class InteractionOrchestrator:
         self.wake_words = WakeWordManager(store_path=wake_path)
         self.mcp_hub = CloudMCPAndRobotHub(store_path=rem_path.parent / "mcp_channels.json")
         self.nav = NavigationCollaborator(cfg)
-        self.muse = MusePersonalAgent(cfg, nav=self.nav, mcp_hub=self.mcp_hub)
+        self.weather = LiveWeatherService(default_city=self.nav.origin_city)
+        self.muse = MusePersonalAgent(
+            cfg, nav=self.nav, mcp_hub=self.mcp_hub, llm_engine=self.llm_engine
+        )
+        self.active_timers: List[Dict[str, Any]] = []
+        self.last_weather: Optional[Dict[str, Any]] = None
         self.hazard_detector = DistantHazardDetector(self.llm_engine)
 
         self._lock = threading.RLock()
@@ -375,6 +383,42 @@ class InteractionOrchestrator:
                     name="HazardPatrolTick",
                     daemon=True,
                 ).start()
+
+            due_timers: List[Dict[str, Any]] = []
+            with self._lock:
+                remaining: List[Dict[str, Any]] = []
+                for tm in self.active_timers:
+                    if now >= float(tm.get("fire_mono", 0.0)):
+                        due_timers.append(tm)
+                    else:
+                        remaining.append(tm)
+                if due_timers:
+                    self.active_timers = remaining
+            for tm in due_timers:
+                msg = str(tm.get("message") or "定时提醒时间到啦！")
+                intent = LLMIntentOutput(
+                    reply=f"叮咚！定时提醒时间到啦：{msg}",
+                    emotion=Emotion.HAPPY.value,
+                    actions=["nod", "happy_dance"],
+                    light={"mode": LightMode.BLINK.value, "color": "#FFD000", "brightness": 80, "period_ms": 400},
+                    expect_followup=False,
+                    source="timer:fired",
+                )
+                self._dispatch_intent(
+                    intent,
+                    user_text=f"[到点定时提醒: {msg}]",
+                    synthesize_audio=False,
+                    journal_category="reminder",
+                )
+                try:
+                    self.mcp_hub.broadcast_to_matching_channels(
+                        title="定时提醒时间到",
+                        content=msg,
+                        tag_hint="self",
+                        event="timer_fired",
+                    )
+                except Exception:
+                    pass
 
     def notify_playback_done(self) -> Dict[str, Any]:
         now = time.monotonic()
@@ -1138,6 +1182,29 @@ class InteractionOrchestrator:
         if any(k in cleaned for k in _HAZARD_VOICE_KEYWORDS):
             return self.scan_distant_hazard(image_bytes=image_bytes, synthesize_audio=synthesize_audio)
 
+        # 1.5 后台到点定时提醒（如“20分钟后提醒我进服务区休息” / “10秒后提醒我测试”）
+        tm_m = re.search(r"(\d+)\s*(秒|秒钟|分钟|分|小时)后(?:提醒我|叫我|通知我)?(.+)", cleaned)
+        if tm_m:
+            qty = int(tm_m.group(1))
+            unit = tm_m.group(2)
+            note = tm_m.group(3).strip("。！! ，,") or "该休息一下了"
+            sec = qty * (3600 if unit == "小时" else (60 if unit in ("分钟", "分") else 1))
+            t_obj = self.schedule_timer(delay_sec=sec, message=note)
+            reply = f"好嘞！已设好 {qty}{unit}后的定时提醒：“{note}”，到点我会响铃播报并推到你手机！"
+            intent = LLMIntentOutput(
+                reply=reply,
+                emotion=Emotion.HAPPY.value,
+                actions=["nod"],
+                light={"mode": LightMode.BREATHE.value, "color": "#FFD000", "brightness": 74},
+                expect_followup=False,
+                source="timer:scheduled",
+            )
+            res = self._dispatch_intent(
+                intent, user_text=cleaned, synthesize_audio=synthesize_audio, journal_category="reminder"
+            )
+            res["timer"] = t_obj
+            return res
+
         # 2. 语音模拟熄火/下车触发遗忘物品播报
         if any(k in cleaned for k in _ENGINE_OFF_VOICE_KEYWORDS) and len(cleaned) <= 12:
             return self.handle_engine_off(trigger="voice", synthesize_audio=synthesize_audio)
@@ -1209,6 +1276,12 @@ class InteractionOrchestrator:
             )
             res["navigation"] = nav_hit
             return res
+
+        # 5.5 实时联网天气与恶劣行车气象提醒（免 Key 直连实时气象）
+        if any(w in cleaned for w in ("天气", "气温", "下不下雨", "下雨吗", "下雪吗", "多少度", "冷不冷")):
+            fallback_city = (self.nav.active_trip or {}).get("destination") or self.nav.origin_city
+            city = self.weather.extract_city_from_text(cleaned, fallback_city=fallback_city)
+            return self.query_live_weather(city=city, synthesize_audio=synthesize_audio, user_text=cleaned)
 
         # 6. 后置固定摄像头看前路多模态问答
         if image_bytes is not None or is_vision_query(cleaned):
@@ -1583,6 +1656,68 @@ class InteractionOrchestrator:
             self.journal.last_summary = summary_res
         return {"ok": True, **summary_res, "journal": self.journal.get_payload()}
 
+    def query_live_weather(
+        self,
+        city: str = "",
+        synthesize_audio: bool = False,
+        user_text: str = "",
+    ) -> Dict[str, Any]:
+        """查询真实联网天气并给出驾驶安全建议与氛围灯联动."""
+        fallback_city = (self.nav.active_trip or {}).get("destination") or self.nav.origin_city
+        w = self.weather.query_weather(city or fallback_city)
+        with self._lock:
+            self.last_weather = w
+        risk = str(w.get("driving_risk", "low"))
+        light_color = "#FF9800" if risk == "high" else ("#38B6FF" if risk == "medium" else "#00FFB2")
+        emo = Emotion.ALERT.value if risk == "high" else Emotion.HAPPY.value
+        intent = LLMIntentOutput(
+            reply=str(w.get("speech", "天气查询完成")),
+            emotion=emo,
+            actions=["nod"],
+            light={"mode": LightMode.BREATHE.value, "color": light_color, "brightness": 74},
+            expect_followup=False,
+            source=str(w.get("source", "weather:live")),
+        )
+        res = self._dispatch_intent(
+            intent,
+            user_text=user_text or f"[实时天气: {w.get('city', city)}]",
+            synthesize_audio=synthesize_audio,
+            journal_category="chat",
+        )
+        res["weather"] = w
+        return res
+
+    def schedule_timer(self, delay_sec: float, message: str) -> Dict[str, Any]:
+        sec = max(1.0, min(86400.0, float(delay_sec)))
+        now_m = time.monotonic()
+        now_t = time.time()
+        entry = {
+            "id": f"tm_{uuid.uuid4().hex[:6]}",
+            "message": str(message or "定时提醒").strip(),
+            "delay_sec": round(sec, 1),
+            "fire_mono": now_m + sec,
+            "fire_at": now_t + sec,
+            "fire_time_str": time.strftime("%H:%M:%S", time.localtime(now_t + sec)),
+        }
+        with self._lock:
+            self.active_timers.append(entry)
+            self.active_timers = self.active_timers[-20:]
+        return {k: v for k, v in entry.items() if k != "fire_mono"}
+
+    def get_timers_state(self) -> Dict[str, Any]:
+        now_m = time.monotonic()
+        with self._lock:
+            items = [
+                {
+                    "id": t["id"],
+                    "message": t["message"],
+                    "remaining_sec": max(0, int(round(t["fire_mono"] - now_m))),
+                    "fire_time_str": t["fire_time_str"],
+                }
+                for t in self.active_timers
+            ]
+        return {"ok": True, "timers": items}
+
     def get_status_snapshot(self) -> Dict[str, Any]:
         with self._lock:
             return {
@@ -1598,6 +1733,8 @@ class InteractionOrchestrator:
                 "reminders": self.reminders.get_state(),
                 "wake_words": self.wake_words.get_state(),
                 "navigation": self.nav.active_trip,
+                "weather": self.last_weather,
+                "timers": self.get_timers_state()["timers"],
                 "active_hazard": self.active_hazard,
                 "active_mode": self.active_mode,
                 "patrol": self.get_hazard_patrol_state(),

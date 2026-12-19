@@ -690,8 +690,9 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               <button class="sm" onclick="quickText('帮我给老婆发个消息说前方堵车晚到20分钟')">报平安 · 家人消息</button>
               <button class="sm" onclick="quickText('帮我写个待办：明天上午9点给客户发项目报价')">写云端日程/待办</button>
               <button class="sm" onclick="quickText('快到家了帮我提前打开家里客厅空调')">车家互联 · 开空调</button>
+              <button class="sm" onclick="quickText('查一下杭州今天实时天气')">查实时行车天气</button>
+              <button class="sm" onclick="quickText('10秒后提醒我前方进服务区休息')">测试 10s 定时提醒</button>
               <button class="sm" onclick="quickText('帮我在目的地附近订个湘菜馆两人位')">联动 ETA 订餐厅</button>
-              <button class="sm" onclick="quickText('帮我顺路自提点一杯热美式')">顺路咖啡自提</button>
             </div>
             <div class="row" style="flex-wrap:wrap;">
               <button class="ok" onclick="doPost('/api/v1/muse/approve',{method:'console_approve',synthesize_audio:false},'Muse授权')">授权并执行云端通道</button>
@@ -771,7 +772,8 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               <div>
                 <span class="lbl">平台类型</span>
                 <select id="botPlatSel" onchange="onBotPlatChange()">
-                  <option value="feishu">飞书群机器人（支持加签）</option>
+                  <option value="feishu_user">飞书个人账号直发（本人头像，需 User Token + ID）</option>
+                  <option value="feishu" selected>飞书群机器人（支持加签）</option>
                   <option value="wecom">企业微信群机器人（Markdown）</option>
                   <option value="dingtalk">钉钉群机器人（支持加签）</option>
                   <option value="serverchan">Server酱（合规直推个人微信）</option>
