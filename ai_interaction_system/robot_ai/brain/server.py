@@ -270,6 +270,14 @@ class GX10BrainServer:
                     self._send_json(orch.trigger_moku(synthesize_audio=synth))
                     return
 
+                if path == "/api/v1/moku/exit":
+                    self._send_json(orch.exit_moku(synthesize_audio=synth))
+                    return
+
+                if path == "/api/v1/hazard/clear":
+                    self._send_json(orch.clear_hazard())
+                    return
+
                 if path == "/api/v1/drowsy":
                     self._send_json(orch.trigger_drowsy(synthesize_audio=synth))
                     return

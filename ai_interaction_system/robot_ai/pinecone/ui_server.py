@@ -47,8 +47,9 @@ _TUANZI_LIVE_SYNC_SNIPPET = r"""
           }
         }
         if (typeof ui.moku_count === "number" && _lastMoku !== -1 && ui.moku_count > _lastMoku) {
-          if (typeof face !== "undefined" && typeof face.taffyTap === "function" && face.skin === "taffy") {
-            face.taffyTap();
+          if (typeof face !== "undefined") {
+            if (typeof face.setState === "function") face.setState("moku");
+            if (typeof face.taffyTap === "function" && face.skin === "taffy") face.taffyTap();
           }
         }
         _lastMoku = typeof ui.moku_count === "number" ? ui.moku_count : _lastMoku;

@@ -118,9 +118,11 @@ class InteractionOrchestrator:
         if self.active_skin not in VALID_SKINS:
             self.active_skin = "tuanzi"
         self.moku_count: int = 0
+        self.moku_mode_active: bool = False
+        self._moku_expire_at: float = 0.0
 
         self.history: List[Dict[str, str]] = []
-        self.last_interaction_ts: float = time.time()
+        self.last_interaction_ts: float = time.monotonic()
         self.last_esp32_frame: Optional[Esp32CommandFrame] = None
 
         self._speaking_until: float = 0.0
@@ -171,12 +173,22 @@ class InteractionOrchestrator:
     def _watchdog_loop(self) -> None:
         """后台守护：状态自动回落 + 清除过期路障横幅 + 驾驶负荷恢复平稳后自动播报暂缓的 Muse 事务."""
         while not self._stop_event.wait(0.25):
-            now = time.time()
+            now = time.monotonic()
             prompt_deferred_task = None
             with self._lock:
                 if self.active_hazard and self._hazard_clear_at > 0 and now >= self._hazard_clear_at:
                     self.active_hazard = None
                     self._hazard_clear_at = 0.0
+
+                if self.moku_mode_active and self._moku_expire_at > 0 and now >= self._moku_expire_at:
+                    self.moku_mode_active = False
+                    self._moku_expire_at = 0.0
+                    if self.state == RobotState.IDLE and self.ui_frame.emotion == Emotion.MOKU.value:
+                        self._emit_ui(
+                            state=RobotState.IDLE,
+                            emotion=Emotion.NEUTRAL.value,
+                            source_engine="fsm:moku_timeout",
+                        )
 
                 load_info = self.muse.update_driving_load(
                     roll_deg=self.sensor.roll_deg,
@@ -197,6 +209,13 @@ class InteractionOrchestrator:
                             emotion=Emotion.CURIOUS.value,
                             source_engine="fsm:followup",
                         )
+                    elif self.moku_mode_active and self.active_hazard is None:
+                        self.current_face_motion = FaceMotion().to_dict()
+                        self._emit_ui(
+                            state=RobotState.IDLE,
+                            emotion=Emotion.MOKU.value,
+                            source_engine="fsm:moku_hold",
+                        )
                     else:
                         self.current_face_motion = FaceMotion().to_dict()
                         self._emit_ui(
@@ -209,11 +228,12 @@ class InteractionOrchestrator:
                     self.current_face_motion = FaceMotion().to_dict()
                     self._emit_ui(
                         state=RobotState.IDLE,
-                        emotion=Emotion.NEUTRAL.value,
+                        emotion=Emotion.MOKU.value if self.moku_mode_active else Emotion.NEUTRAL.value,
                         source_engine="fsm:idle",
                     )
                 elif (
                     self.state == RobotState.IDLE
+                    and not self.moku_mode_active
                     and self.sleep_timeout_sec > 0
                     and (now - self.last_interaction_ts) >= self.sleep_timeout_sec
                 ):
@@ -241,7 +261,7 @@ class InteractionOrchestrator:
                 )
 
     def notify_playback_done(self) -> Dict[str, Any]:
-        now = time.time()
+        now = time.monotonic()
         with self._lock:
             self._speaking_until = 0.0
             if self.state in (RobotState.SPEAKING, RobotState.ALERT):
@@ -256,7 +276,7 @@ class InteractionOrchestrator:
                     self.current_face_motion = FaceMotion().to_dict()
                     self._emit_ui(
                         state=RobotState.IDLE,
-                        emotion=Emotion.NEUTRAL.value,
+                        emotion=Emotion.MOKU.value if self.moku_mode_active else Emotion.NEUTRAL.value,
                         source_engine="fsm:playback_done_idle",
                     )
             return {"ok": True, "ui_state": self.ui_frame.to_dict()}
@@ -380,10 +400,11 @@ class InteractionOrchestrator:
                 self.last_snapshot_url = f"/api/v1/snapshots/{snapshot_fname}"
 
             self.last_esp32_frame = esp_frame
-            self.last_interaction_ts = time.time()
+            now_mono = time.monotonic()
+            self.last_interaction_ts = now_mono
 
             if target_state in (RobotState.SPEAKING, RobotState.ALERT):
-                self._speaking_until = time.time() + speech_dur
+                self._speaking_until = now_mono + speech_dur
                 self._expect_followup_after_speech = bool(intent.expect_followup)
                 self._listening_until = 0.0
             else:
@@ -462,8 +483,10 @@ class InteractionOrchestrator:
         is_danger = result.hazard != "clear" and result.severity != "none"
         with self._lock:
             if is_danger:
+                self.moku_mode_active = False
+                self._moku_expire_at = 0.0
                 self.active_hazard = result.to_dict()
-                self._hazard_clear_at = time.time() + 14.0
+                self._hazard_clear_at = time.monotonic() + 14.0
                 self.muse.update_driving_load(hazard_active=True)
             else:
                 self.active_hazard = None
@@ -562,12 +585,15 @@ class InteractionOrchestrator:
 
     # ===== 3.5 四皮肤切换 / 电子木鱼解压 / 长途防困醒醒（对齐成员5 团子表情交付包） =====
 
-    def set_skin(self, skin_id: str, synthesize_audio: bool = True) -> Dict[str, Any]:
+    def set_skin(self, skin_id: str, synthesize_audio: bool = True, keep_moku: bool = False) -> Dict[str, Any]:
         skin = skin_id.strip().lower()
         if skin not in VALID_SKINS:
             return {"ok": False, "error": f"invalid_skin:{skin}", "valid_skins": list(VALID_SKINS)}
         with self._lock:
             self.active_skin = skin
+            if not keep_moku:
+                self.moku_mode_active = False
+                self._moku_expire_at = 0.0
         skin_lines = {
             "tuanzi": ("已切换回原版团子皮肤，简简单单陪你安全驾驶！", "#00C8FF"),
             "thanos": ("紫金灭霸已降临中控台，六颗无限宝石就绪，前方堵车让我打个响指！", "#9B30FF"),
@@ -577,7 +603,7 @@ class InteractionOrchestrator:
         reply, color = skin_lines[skin]
         intent = LLMIntentOutput(
             reply=reply,
-            emotion=Emotion.HAPPY.value,
+            emotion=Emotion.MOKU.value if (keep_moku and self.moku_mode_active) else Emotion.HAPPY.value,
             actions=["happy_dance"],
             light={"mode": LightMode.BREATHE.value, "color": color, "brightness": 78},
             expect_followup=False,
@@ -590,6 +616,8 @@ class InteractionOrchestrator:
     def trigger_moku(self, synthesize_audio: bool = True) -> Dict[str, Any]:
         with self._lock:
             self.moku_count += 1
+            self.moku_mode_active = True
+            self._moku_expire_at = time.monotonic() + 180.0
             cnt = self.moku_count
             skin = self.active_skin
         if skin == "thanos":
@@ -612,7 +640,27 @@ class InteractionOrchestrator:
             intent, user_text=f"[敲木鱼 · 功德+{cnt}]", synthesize_audio=synthesize_audio, journal_category="fun"
         )
 
+    def exit_moku(self, synthesize_audio: bool = True) -> Dict[str, Any]:
+        with self._lock:
+            self.moku_mode_active = False
+            self._moku_expire_at = 0.0
+            cnt = self.moku_count
+        intent = LLMIntentOutput(
+            reply=f"好嘞，已退出木鱼模式，今天已攒下 {cnt} 点功德，继续专心看路哦！",
+            emotion=Emotion.HAPPY.value,
+            actions=["nod"],
+            light={"mode": LightMode.BREATHE.value, "color": "#00C8FF", "brightness": 70},
+            expect_followup=False,
+            source="fun:moku_exit",
+        )
+        return self._dispatch_intent(
+            intent, user_text="[退出木鱼模式]", synthesize_audio=synthesize_audio, journal_category="fun"
+        )
+
     def trigger_drowsy(self, synthesize_audio: bool = True) -> Dict[str, Any]:
+        with self._lock:
+            self.moku_mode_active = False
+            self._moku_expire_at = 0.0
         intent = LLMIntentOutput(
             reply="别打瞌睡啦，醒醒！我已点亮冰蓝提神灯，前方服务区可以停下来洗把脸哦！",
             emotion=Emotion.DROWSY.value,
@@ -624,6 +672,18 @@ class InteractionOrchestrator:
         return self._dispatch_intent(
             intent, user_text="[长途防困醒醒提醒]", synthesize_audio=synthesize_audio, journal_category="safety"
         )
+
+    def clear_hazard(self) -> Dict[str, Any]:
+        with self._lock:
+            self.active_hazard = None
+            self._hazard_clear_at = 0.0
+        ui = self._emit_ui(
+            state=RobotState.IDLE,
+            emotion=Emotion.MOKU.value if self.moku_mode_active else Emotion.NEUTRAL.value,
+            subtitle_ai="前方路障预警已解除，继续安全驾驶！",
+            source_engine="hazard:manual_clear",
+        )
+        return {"ok": True, "ui_state": ui.to_dict()}
 
     # ===== 4. 唤醒、对话与多模态视觉主入口 =====
 
@@ -639,7 +699,7 @@ class InteractionOrchestrator:
             journal_category="wake",
         )
         with self._lock:
-            self._listening_until = time.time() + self.followup_window_sec + 2.0
+            self._listening_until = time.monotonic() + self.followup_window_sec + 2.0
         self._emit_ui(
             state=RobotState.LISTENING,
             emotion=Emotion.CURIOUS.value,
@@ -720,6 +780,8 @@ class InteractionOrchestrator:
             return self.set_skin("taffy", synthesize_audio=synthesize_audio)
         if any(w in cleaned for w in ("换团子", "团子皮肤", "换回团子", "原版皮肤")):
             return self.set_skin("tuanzi", synthesize_audio=synthesize_audio)
+        if any(w in cleaned for w in ("退出木鱼", "别敲了", "不敲了", "关闭木鱼", "恢复正常")) and len(cleaned) <= 14:
+            return self.exit_moku(synthesize_audio=synthesize_audio)
         if any(w in cleaned for w in ("敲木鱼", "敲个木鱼", "功德加一", "拍肚皮", "打响指")) and len(cleaned) <= 14:
             return self.trigger_moku(synthesize_audio=synthesize_audio)
 
@@ -964,7 +1026,7 @@ class InteractionOrchestrator:
         data: Dict[str, Any],
         synthesize_audio: bool = True,
     ) -> Optional[Dict[str, Any]]:
-        now = time.time()
+        now = time.monotonic()
         cd = self.cooldowns.get(event_name, 3.5)
         last_ts = self._last_reflex_ts.get(event_name, 0.0)
         if now - last_ts < cd:

@@ -175,8 +175,10 @@ def main() -> None:
             msg = "WAVE TO APPROVE" if pending.get("status") == "awaiting_approval" else "HIGH LOAD DEFERRED"
             canvas.draw_string(20, 14, msg, color=bcol, scale=1.6)
         else:
+            moku_cnt = int(ui.get("moku_count", 0))
+            label = f"{skin.upper()} | {t_state.upper()}" + (f" | +{moku_cnt}" if moku_cnt > 0 else "")
             canvas.draw_string(
-                16, 12, f"{skin.upper()} | {t_state.upper()}", color=image.Color.from_rgb(130, 190, 235), scale=1.4
+                16, 12, label, color=image.Color.from_rgb(255, 212, 70) if t_state == "moku" else image.Color.from_rgb(130, 190, 235), scale=1.4
             )
 
         try:

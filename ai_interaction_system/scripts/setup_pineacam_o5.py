@@ -32,9 +32,10 @@ def generate_o5_config(
     enable_background: bool = False,
     amap_key: str = "",
     voice: str = "builtin:zh-female-bright.wav",
-    output_volume: Optional[int] = None,
+    output_volume: Optional[int] = 36,
     auto_start: bool = True,
     display_feeder_path: str = "/root/starcone/scripts/starcone_display_feeder.py",
+    anti_self_interrupt: bool = True,
 ) -> dict:
     cfg = copy.deepcopy(base_cfg)
 
@@ -46,9 +47,14 @@ def generate_o5_config(
     fg["taskPrompt"] = O5_COPILOT_TASK_PROMPT
     fg["autoStartSession"] = bool(auto_start)
 
+    audio = cfg.setdefault("audio", {})
     if output_volume is not None:
-        audio = cfg.setdefault("audio", {})
         audio["outputVolume"] = max(5, min(100, int(output_volume)))
+    if anti_self_interrupt:
+        # 防止板端扬声器残余回声/环境底噪在 1 秒内触发 [打断] 清空播报缓冲
+        audio["micGateWhilePlaying"] = True
+        audio["residualEchoGuard"] = True
+        audio["gateTailMs"] = 350
 
     if enable_background:
         mem = cfg.setdefault("foregroundMemory", {})
@@ -82,10 +88,11 @@ def main() -> None:
     parser.add_argument("--starcone-url", type=str, default="http://127.0.0.1:8080", help="本机 StarCone 服务地址")
     parser.add_argument("--amap-key", type=str, default="", help="可选：高德地图 Web Key")
     parser.add_argument("--voice", type=str, default="builtin:zh-female-bright.wav", help="O5 内置音色")
-    parser.add_argument("--volume", type=int, default=None, help="可选：覆盖默认 AEC 校准音量")
+    parser.add_argument("--volume", type=int, default=36, help="扬声器音量 (默认 36，开启防自打断门控后可清晰播报)")
     parser.add_argument("--enable-background", action="store_true", help="开启后台多步委派（需在 /settings 配好支持 FC 的模型商或 GX10）")
     parser.add_argument("--no-auto-start", action="store_true", help="关闭进入 O5 自动开始会话")
-    parser.add_argument("--default-ui", action="store_true", help="使用 O5 原厂拍摄预览界面（不替换为团子四皮肤）")
+    parser.add_argument("--default-ui", action="store_true", help="使用 O5 原厂拍摄预览界面（或无头模式）")
+    parser.add_argument("--allow-barge-in", action="store_true", help="关闭播放时麦克风门控（允许随时插话打断，但嘈杂环境下可能自打断）")
     args = parser.parse_args()
 
     if args.example.exists():
@@ -104,12 +111,16 @@ def main() -> None:
         output_volume=args.volume,
         auto_start=not args.no_auto_start,
         display_feeder_path="" if args.default_ui else "/root/starcone/scripts/starcone_display_feeder.py",
+        anti_self_interrupt=not args.allow_barge_in,
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[OK] 已成功写入松果 O5 Harness 配置: {args.output}")
-    print(f"     音色: {merged['foreground']['voice']} | 音量: {merged.get('audio', {}).get('outputVolume', 'default')}")
+    print(
+        f"     音色: {merged['foreground']['voice']} | 音量: {merged.get('audio', {}).get('outputVolume')} "
+        f"| 防自打断门控: {merged.get('audio', {}).get('micGateWhilePlaying')}"
+    )
     print(f"     已注入 {len(merged['tools']['custom']['http'])} 个 StarCone 车载与四皮肤自定义 HTTP 工具！")
 
 

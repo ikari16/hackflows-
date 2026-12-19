@@ -306,17 +306,35 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         self.assertFalse(blocked.get("triggered", True))
         self.orch.active_hazard = None
 
-        # 2. 四皮肤语音/工具切换 + 敲木鱼功德+1 + 防困醒醒
+        # 2. 四皮肤语音/工具切换 + 组合参数(同时换皮肤并敲木鱼) + 持久木鱼态 + 退出木鱼 + 防困醒醒
         skin_res = self._ui_post_json(
             "/api/v1/harness/tool/switch_skin_or_fun_mode", {"skin": "thanos"}
         )
         self.assertTrue(skin_res["ok"])
         self.assertEqual(self._ui_get_json("/api/v1/state")["ui_state"]["active_skin"], "thanos")
 
+        combo_res = self._ui_post_json(
+            "/api/v1/harness/tool/switch_skin_or_fun_mode", {"skin": "taffy", "mode": "moku"}
+        )
+        self.assertTrue(combo_res["ok"])
+        self.assertEqual(combo_res["active_skin"], "taffy")
+        self.assertEqual(combo_res["tuanzi_state"], "moku")
+        self.assertEqual(combo_res["moku_count"], 1)
+
+        # 语音播报结束后仍保持木鱼态，不自动退回 idle
+        self._ui_post_json("/api/v1/interact/playback_done", {})
+        self.assertEqual(self._ui_get_json("/api/v1/state")["ui_state"]["tuanzi_state"], "moku")
+
         moku_res = self._ui_post_json("/api/v1/moku", {"synthesize_audio": False})
         self.assertEqual(moku_res["ui_state"]["tuanzi_state"], "moku")
         self.assertEqual(moku_res["ui_state"]["esp_face_cmd"], "MOKU")
-        self.assertEqual(moku_res["ui_state"]["moku_count"], 1)
+        self.assertEqual(moku_res["ui_state"]["moku_count"], 2)
+
+        exit_moku = self._ui_post_json(
+            "/api/v1/harness/tool/switch_skin_or_fun_mode", {"mode": "normal"}
+        )
+        self.assertTrue(exit_moku["ok"])
+        self.assertFalse(self.orch.moku_mode_active)
 
         drowsy_res = self._ui_post_json("/api/v1/drowsy", {"synthesize_audio": False})
         self.assertEqual(drowsy_res["ui_state"]["tuanzi_state"], "drowsy")
