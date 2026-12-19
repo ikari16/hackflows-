@@ -32,7 +32,7 @@ def generate_o5_config(
     enable_background: bool = False,
     amap_key: str = "",
     voice: str = "builtin:zh-female-bright.wav",
-    output_volume: Optional[int] = 36,
+    output_volume: Optional[int] = 80,
     auto_start: bool = True,
     display_feeder_path: str = "/root/starcone/scripts/starcone_display_feeder.py",
     anti_self_interrupt: bool = True,
@@ -51,10 +51,11 @@ def generate_o5_config(
     if output_volume is not None:
         audio["outputVolume"] = max(5, min(100, int(output_volume)))
     if anti_self_interrupt:
-        # 防止板端扬声器残余回声/环境底噪在 1 秒内触发 [打断] 清空播报缓冲
+        # 防止板端扬声器残余回声/环境底噪在播报中途触发 [打断] 清空播报缓冲
         audio["micGateWhilePlaying"] = True
         audio["residualEchoGuard"] = True
-        audio["gateTailMs"] = 350
+        audio["gateTailMs"] = 420
+        audio["micDuckWhilePlaying"] = 0.1
 
     if enable_background:
         mem = cfg.setdefault("foregroundMemory", {})
@@ -88,7 +89,7 @@ def main() -> None:
     parser.add_argument("--starcone-url", type=str, default="http://127.0.0.1:8080", help="本机 StarCone 服务地址")
     parser.add_argument("--amap-key", type=str, default="", help="可选：高德地图 Web Key")
     parser.add_argument("--voice", type=str, default="builtin:zh-female-bright.wav", help="O5 内置音色")
-    parser.add_argument("--volume", type=int, default=36, help="扬声器音量 (默认 36，开启防自打断门控后可清晰播报)")
+    parser.add_argument("--volume", type=int, default=80, help="扬声器音量 0-100 (默认 80，开启防自打断门控后可大声清晰播报)")
     parser.add_argument("--enable-background", action="store_true", help="开启后台多步委派（需在 /settings 配好支持 FC 的模型商或 GX10）")
     parser.add_argument("--no-auto-start", action="store_true", help="关闭进入 O5 自动开始会话")
     parser.add_argument("--default-ui", action="store_true", help="使用 O5 原厂拍摄预览界面（或无头模式）")
