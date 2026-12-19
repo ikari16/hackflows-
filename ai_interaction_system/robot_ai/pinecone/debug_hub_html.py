@@ -772,8 +772,9 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               <div>
                 <span class="lbl">平台类型</span>
                 <select id="botPlatSel" onchange="onBotPlatChange()">
+                  <option value="feishu_app" selected>飞书官方应用机器人（App ID + Secret · 自动续期永不过期）</option>
                   <option value="feishu_user">飞书个人账号直发（本人头像，需 User Token + ID）</option>
-                  <option value="feishu" selected>飞书群机器人（支持加签）</option>
+                  <option value="feishu">飞书群机器人（自定义 Webhook，支持加签）</option>
                   <option value="wecom">企业微信群机器人（Markdown）</option>
                   <option value="dingtalk">钉钉群机器人（支持加签）</option>
                   <option value="serverchan">Server酱（合规直推个人微信）</option>

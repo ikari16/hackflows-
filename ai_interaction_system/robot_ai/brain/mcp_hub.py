@@ -74,6 +74,14 @@ MCP_PRESET_TEMPLATES: List[Dict[str, Any]] = [
 
 ROBOT_CHANNEL_TEMPLATES: List[Dict[str, Any]] = [
     {
+        "platform": "feishu_app",
+        "label": "飞书官方应用机器人（自动续期 · 永不过期）",
+        "url_placeholder": "填入飞书应用 App ID（如 cli_a7xxxx）",
+        "secret_label": "飞书应用 App Secret（必填，本地加密保存）",
+        "extra_label": "接收方 ID（留空自动发到机器人所在测试群；也可填 oc_群ID / ou_个人ID / 邮箱）",
+        "desc": "纯网页版即可开通，自动换取 tenant_access_token 永不过期，支持群聊与个人单聊",
+    },
+    {
         "platform": "feishu_user",
         "label": "飞书个人账号直发（本人身份）",
         "url_placeholder": "填入飞书 User Access Token（如 u-xxxx，发出的消息显示为你本人头像）",
@@ -928,7 +936,57 @@ class CloudMCPAndRobotHub:
             target_url = url
             body_bytes: bytes
 
-            if platform == "feishu_user":
+            if platform == "feishu_app":
+                # 飞书官方自建应用机器人：用 App ID + App Secret 自动换取 tenant_access_token，永不过期！
+                app_id = url.strip()
+                app_secret = secret.strip()
+                if not app_id or not app_secret:
+                    raise ValueError("飞书官方应用机器人需填写 App ID 和 App Secret")
+                tok_req = urllib.request.Request(
+                    "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+                    data=json.dumps({"app_id": app_id, "app_secret": app_secret}).encode("utf-8"),
+                    headers={"Content-Type": "application/json; charset=utf-8"},
+                    method="POST",
+                )
+                with urlopen_smart(tok_req, timeout=8.0) as tr:
+                    tok_data = json.loads(tr.read().decode("utf-8"))
+                tenant_token = str(tok_data.get("tenant_access_token", "")).strip()
+                if not tenant_token:
+                    raise RuntimeError(f"换取飞书 tenant_access_token 失败: {tok_data.get('msg', tok_data)}")
+
+                receive_id = extra.strip()
+                if not receive_id:
+                    # 留空时自动拉取机器人已加入的第一个群（如「星果副驾测试群」）
+                    chats_req = urllib.request.Request(
+                        "https://open.feishu.cn/open-apis/im/v1/chats?page_size=20",
+                        headers={"Authorization": f"Bearer {tenant_token}"},
+                        method="GET",
+                    )
+                    with urlopen_smart(chats_req, timeout=8.0) as cr:
+                        chats_data = json.loads(cr.read().decode("utf-8"))
+                    items = (chats_data.get("data") or {}).get("items") or []
+                    if not items:
+                        raise ValueError("未指定接收方 ID，且该机器人尚未加入任何飞书群；请先把机器人拉入测试群或在扩展参数填 oc_xxx / ou_xxx")
+                    receive_id = str(items[0].get("chat_id", "")).strip()
+
+                if receive_id.startswith("oc_"):
+                    rid_type = "chat_id"
+                elif receive_id.startswith("on_"):
+                    rid_type = "union_id"
+                elif "@" in receive_id:
+                    rid_type = "email"
+                else:
+                    rid_type = "open_id"
+                target_url = f"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={rid_type}"
+                headers["Authorization"] = f"Bearer {tenant_token}"
+                payload = {
+                    "receive_id": receive_id,
+                    "msg_type": "text",
+                    "content": json.dumps({"text": full_text}, ensure_ascii=False),
+                }
+                body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+            elif platform == "feishu_user":
                 # 飞书个人身份直发 API（使用 User Access Token，消息显示为你本人真实头像与姓名！）
                 token = url.replace("Bearer ", "").strip()
                 receive_id = extra.strip()
@@ -1171,8 +1229,8 @@ class CloudMCPAndRobotHub:
             "id": ch["id"],
             "name": ch["name"],
             "platform": ch["platform"],
-            "url_preview": _mask_secret(ch["url"]) if ch["platform"] in ("telegram", "pushplus", "feishu_user") else ch["url"],
-            "url": ch["url"] if ch["platform"] not in ("telegram", "pushplus", "feishu_user") else "",
+            "url_preview": _mask_secret(ch["url"]) if ch["platform"] in ("telegram", "pushplus", "feishu_user", "feishu_app") else ch["url"],
+            "url": ch["url"] if ch["platform"] not in ("telegram", "pushplus", "feishu_user", "feishu_app") else "",
             "has_secret": bool(ch.get("secret")),
             "secret_masked": _mask_secret(ch.get("secret", "")),
             "extra": ch.get("extra", ""),
