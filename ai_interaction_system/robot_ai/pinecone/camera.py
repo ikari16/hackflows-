@@ -49,7 +49,8 @@ class RearRoadCamera:
                 f"c = camera.Camera({self.width}, {self.height}); "
                 "img = None\n"
                 "try:\n"
-                "  for _ in range(3): img = c.read()\n"
+                "  # AX630C ISP 自动曝光/白平衡需预热约 15 帧（~0.45s），否则前 3 帧会过曝全白\n"
+                "  for _ in range(15): img = c.read()\n"
                 f"  data = bytes(img.to_jpeg({self.jpeg_quality}).to_bytes()) if img is not None else b''\n"
                 f"  open({tmp_path!r}, 'wb').write(data)\n"
                 "finally:\n"
@@ -91,7 +92,7 @@ class RearRoadCamera:
                     try:
                         cam = maix_camera.Camera(self.width, self.height)
                         img = None
-                        for _ in range(3):
+                        for _ in range(15):
                             img = cam.read()
                         if img is not None:
                             jpeg_bytes = bytes(img.to_jpeg(self.jpeg_quality).to_bytes())
