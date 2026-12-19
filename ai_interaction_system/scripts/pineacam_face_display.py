@@ -1,13 +1,15 @@
-"""【松果 CAM 2.4 寸触摸屏原生 MaixPy 团子四皮肤实时渲染器】
-配合 `./o5-harness-rs --headless` 与 `start_car_node.py --harness-companion` 运行：
-  - 本脚本仅打开 maix.display + maix.touchscreen，绝不碰 camera/audio，与无头 O5 Harness 零硬件冲突！
-  - 直接加载成员5（济宁下小雨）交付的四套 240×320 安全圆 PNG 素材（团子 / 紫金灭霸 / 抽象奶蛙 / 永雏塔菲），
-    实时响应 O5 语音换皮肤、敲木鱼功德+1、防困醒醒、MPU6050 重力惯性位移、Muse 挥手确认与远距路障红黄爆闪框！
+"""【松果 CAM 2.4 寸屏 (640x480) 原生 MaixPy 团子四皮肤实时渲染器】
+配合 `./o5-harness-rs --headless --mode video` 与 `start_car_node.py --harness-companion` 运行：
+  - 仅打开 display.Display(640, 480) + touchscreen.TouchScreen()，绝不碰 camera/audio，与无头 O5 Harness 零硬件冲突！
+  - 将成员5（济宁下小雨）的四套 240x320 安全圆 PNG（团子/紫金灭霸/抽象奶蛙/永雏塔菲）裁取核心圆脸并等比放大至 440x440
+    居中渲染在 640x480 纯黑画布上，叠加 MPU6050 重力惯性微偏移、Muse 挥手确认框与远距路障红黄爆闪框！
+  - 支持触摸屏点按交互：待确认 Muse 时点屏授权；木鱼态点屏敲木鱼功德+1；常态点右侧快速轮换四套皮肤！
 """
 
 from __future__ import annotations
 
 import json
+import signal
 import sys
 import time
 import urllib.request
@@ -21,10 +23,17 @@ if str(ROOT_DIR) not in sys.path:
 from robot_ai.net_utils import urlopen_smart
 
 SKINS_DIR = ROOT_DIR / "assets" / "skins"
+SKIN_ORDER = ("tuanzi", "thanos", "naiwa", "taffy")
+
+_running = True
+
+
+def _handle_stop(*_: object) -> None:
+    global _running
+    _running = False
 
 
 def resolve_sprite_path(skin: str, tuanzi_state: str) -> Optional[Path]:
-    """按 皮肤/状态 -> 皮肤/idle -> tuanzi/状态 -> tuanzi/idle 逐级查找存在的 240x320 PNG 素材."""
     candidates = [
         SKINS_DIR / skin / f"{tuanzi_state}.png",
         SKINS_DIR / skin / "idle.png",
@@ -37,17 +46,33 @@ def resolve_sprite_path(skin: str, tuanzi_state: str) -> Optional[Path]:
     return None
 
 
+def _post_json(api_base: str, path: str, payload: dict) -> None:
+    try:
+        req = urllib.request.Request(
+            f"{api_base}{path}",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urlopen_smart(req, timeout=1.0).read()
+    except Exception:
+        pass
+
+
 def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     try:
         from maix import app, display, image, touchscreen  # type: ignore
     except ImportError:
-        print("[ERROR] 当前非松果 CAM (MaixPy) 环境。电脑端请直接访问 http://127.0.0.1:8090/tuanzi 体验四皮肤完整动态版！")
+        print("[ERROR] 当前非松果 CAM (MaixPy) 环境。电脑端请访问 http://192.168.43.23:8090/tuanzi")
         sys.exit(1)
 
-    disp = display.Display()
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
+    W, H = 640, 480
+    disp = display.Display(width=W, height=H)
     ts = touchscreen.TouchScreen()
-    w, h = disp.width(), disp.height()
-    print(f"[OK] 松果 CAM 2.4寸原生团子四皮肤屏已就绪: {w}x{h}，连接 {api_base}")
+    print(f"[OK] 松果 CAM 2.4寸原生四皮肤屏已点亮 ({W}x{H})，实时同步 {api_base}", flush=True)
 
     sprite_cache: Dict[str, object] = {}
 
@@ -59,13 +84,14 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
         if key not in sprite_cache:
             try:
                 loaded = image.load(key)
-                # 若松果屏为横屏（如 640x480 / 320x240），按高度等比居中贴在纯黑画布上绝不变形
-                target_h = min(h - 16, int(loaded.height()))
-                if target_h != loaded.height() and loaded.height() > 0:
-                    target_w = max(1, int(loaded.width() * (target_h / float(loaded.height()))))
-                    loaded = loaded.resize(target_w, target_h)
+                # 240x320 安全圆位于 (0,40)-(240,280)，裁成 240x240 后放大到 436x436 铺满 640x480 高度
+                if loaded.width() == 240 and loaded.height() == 320:
+                    loaded = loaded.crop(0, 40, 240, 240)
+                target_size = min(W - 32, H - 36)  # 444px
+                loaded = loaded.resize(target_size, target_size)
                 sprite_cache[key] = loaded
-            except Exception:
+            except Exception as exc:
+                print(f"[WARN] 加载素材失败 {key}: {exc}", flush=True)
                 return None
         return sprite_cache[key]
 
@@ -81,79 +107,80 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     last_poll = 0.0
     last_tap = 0.0
 
-    while not app.need_exit():
-        now = time.time()
-        if now - last_poll >= 0.25:
-            last_poll = now
-            try:
-                with urlopen_smart(f"{api_base}/api/v1/state", timeout=0.6) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    if isinstance(data.get("ui_state"), dict):
-                        ui_state = data["ui_state"]
-            except Exception:
-                pass
+    try:
+        while _running and not app.need_exit():
+            now = time.time()
+            if now - last_poll >= 0.25:
+                last_poll = now
+                try:
+                    with urlopen_smart(f"{api_base}/api/v1/state", timeout=0.6) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        if isinstance(data.get("ui_state"), dict):
+                            ui_state = data["ui_state"]
+                except Exception:
+                    pass
 
-        # 触摸屏交互：有待授权 Muse -> 轻触确认；木鱼态 -> 点击敲木鱼功德+1；其余 -> 物理唤醒
-        tx, ty, pressed = ts.read()
-        if pressed and (now - last_tap > 0.7):
-            last_tap = now
-            try:
+            tx, ty, pressed = ts.read()
+            if pressed and (now - last_tap > 0.65):
+                last_tap = now
                 if ui_state.get("pending_muse"):
-                    endpoint, payload = "/api/v1/muse/approve", {"method": "screen_tap", "synthesize_audio": False}
+                    _post_json(api_base, "/api/v1/muse/approve", {"method": "screen_tap", "synthesize_audio": False})
                 elif ui_state.get("tuanzi_state") == "moku":
-                    endpoint, payload = "/api/v1/moku", {"synthesize_audio": False}
+                    _post_json(api_base, "/api/v1/moku", {"synthesize_audio": False})
+                elif tx > int(W * 0.75):
+                    # 轻点屏幕最右侧：快速轮换四套皮肤（团子 -> 灭霸 -> 奶蛙 -> 塔菲）
+                    cur_s = str(ui_state.get("active_skin", "tuanzi"))
+                    nxt_s = SKIN_ORDER[(SKIN_ORDER.index(cur_s) + 1) % len(SKIN_ORDER)] if cur_s in SKIN_ORDER else "tuanzi"
+                    _post_json(api_base, "/api/v1/skin", {"skin": nxt_s, "synthesize_audio": False})
                 else:
-                    endpoint, payload = "/api/v1/interact/wake", {"trigger": "screen_touch", "synthesize_audio": False}
-                req = urllib.request.Request(
-                    f"{api_base}{endpoint}",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                    _post_json(api_base, "/api/v1/moku", {"synthesize_audio": False})
+
+            canvas = image.Image(W, H, image.Format.FMT_RGB888)
+            canvas.draw_rect(0, 0, W, H, color=image.Color.from_rgb(0, 0, 0), thickness=-1)
+
+            skin = str(ui_state.get("active_skin", "tuanzi"))
+            t_state = str(ui_state.get("tuanzi_state", "idle"))
+            hazard = ui_state.get("active_hazard")
+            pending = ui_state.get("pending_muse")
+            imu = ui_state.get("imu_physics") or {}
+
+            dx = int(max(-1.0, min(1.0, float(imu.get("eye_x", 0.0)))) * 22)
+            dy = int(max(-1.0, min(1.0, float(imu.get("eye_y", 0.0)))) * 14)
+
+            sprite = get_cached_sprite(skin, t_state)
+            if sprite is not None:
+                sx = (W - sprite.width()) // 2 + dx
+                sy = (H - sprite.height()) // 2 + dy
+                canvas.draw_image(sx, sy, sprite)
+
+            if hazard:
+                bcol = (
+                    image.Color.from_rgb(255, 195, 0)
+                    if int(now * 6) % 2 == 0
+                    else image.Color.from_rgb(255, 28, 12)
                 )
-                urlopen_smart(req, timeout=1.0).read()
-            except Exception:
-                pass
+                canvas.draw_rect(6, 6, W - 12, H - 12, color=bcol, thickness=8)
+                canvas.draw_string(20, 14, f"! HAZARD: {str(hazard.get('hazard', 'ALERT')).upper()} !", color=bcol, scale=2.0)
+            elif pending:
+                bcol = image.Color.from_rgb(0, 220, 255)
+                canvas.draw_rect(6, 6, W - 12, H - 12, color=bcol, thickness=5)
+                msg = "WAVE/TAP TO APPROVE" if pending.get("status") == "awaiting_approval" else "HIGH LOAD DEFERRED"
+                canvas.draw_string(20, 14, msg, color=bcol, scale=1.6)
+            else:
+                canvas.draw_string(
+                    16, 12, f"{skin.upper()} | {t_state.upper()}", color=image.Color.from_rgb(130, 190, 235), scale=1.4
+                )
+                canvas.draw_string(
+                    W - 132, H - 28, "TAP R: SKIN", color=image.Color.from_rgb(95, 125, 155), scale=1.1
+                )
 
-        canvas = image.Image(w, h, image.Format.FMT_RGB888)
-        canvas.draw_rect(0, 0, w, h, color=image.Color.from_rgb(0, 0, 0), thickness=-1)
-
-        skin = str(ui_state.get("active_skin", "tuanzi"))
-        t_state = str(ui_state.get("tuanzi_state", "idle"))
-        hazard = ui_state.get("active_hazard")
-        pending = ui_state.get("pending_muse")
-        imu = ui_state.get("imu_physics") or {}
-
-        # MPU6050 重力惯性微偏移（让静态安全圆表情也能随急弯/颠簸晃动！）
-        dx = int(max(-1.0, min(1.0, float(imu.get("eye_x", 0.0)))) * 14)
-        dy = int(max(-1.0, min(1.0, float(imu.get("eye_y", 0.0)))) * 10)
-
-        sprite = get_cached_sprite(skin, t_state)
-        if sprite is not None:
-            sx = (w - sprite.width()) // 2 + dx
-            sy = (h - sprite.height()) // 2 + dy
-            canvas.draw_image(sx, sy, sprite)
-
-        # 远距路障红黄交替警示框 / Muse 挥手确认框
-        if hazard:
-            bcol = (
-                image.Color.from_rgb(255, 190, 0)
-                if int(now * 6) % 2 == 0
-                else image.Color.from_rgb(255, 30, 15)
-            )
-            canvas.draw_rect(4, 4, w - 8, h - 8, color=bcol, thickness=5)
-            canvas.draw_string(12, 10, f"! {str(hazard.get('hazard', 'HAZARD')).upper()} !", color=bcol, scale=1.4)
-        elif pending:
-            bcol = image.Color.from_rgb(0, 220, 255)
-            canvas.draw_rect(4, 4, w - 8, h - 8, color=bcol, thickness=3)
-            msg = "WAVE/TAP TO APPROVE" if pending.get("status") == "awaiting_approval" else "HIGH LOAD DEFERRED"
-            canvas.draw_string(12, 10, msg, color=bcol, scale=1.2)
-        else:
-            canvas.draw_string(
-                10, 8, f"{skin.upper()} | {t_state.upper()}", color=image.Color.from_rgb(130, 185, 225), scale=1.1
-            )
-
-        disp.show(canvas)
-        time.sleep(0.05)
+            disp.show(canvas)
+            time.sleep(0.06)
+    finally:
+        try:
+            disp.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
