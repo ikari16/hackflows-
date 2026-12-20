@@ -104,10 +104,10 @@ class HazardScanResult:
         return asdict(self)
 
 
-def crop_distant_horizon_roi(jpeg_bytes: bytes, target_width: int = 384) -> bytes:
-    """阶段一低延迟加速：裁剪远处道路视界 ROI（y: 22%~78%, x: 8%~92%）并压缩体积，显著降低 VLM 视觉 Token 与传输延迟."""
-    if not jpeg_bytes or len(jpeg_bytes) < 512:
-        return jpeg_bytes
+def _extract_horizon_roi_bgr(jpeg_bytes: bytes, target_width: int = 384) -> Any:
+    """一次性解码并裁剪远方道路视界 ROI（BGR 矩阵），供端侧 ONNX 零二次编解码直接推理."""
+    if not jpeg_bytes:
+        return None
     try:
         import cv2  # type: ignore
         import numpy as np  # type: ignore
@@ -115,13 +115,30 @@ def crop_distant_horizon_roi(jpeg_bytes: bytes, target_width: int = 384) -> byte
         arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None:
-            return jpeg_bytes
+            return None
+        if len(jpeg_bytes) < 512:
+            return img
         h, w = img.shape[:2]
         roi = img[int(h * 0.22) : int(h * 0.78), int(w * 0.08) : int(w * 0.92)]
         rh, rw = roi.shape[:2]
         if rw > target_width and rw > 0:
             scale = target_width / float(rw)
             roi = cv2.resize(roi, (target_width, max(64, int(rh * scale))), interpolation=cv2.INTER_AREA)
+        return roi
+    except Exception:
+        return None
+
+
+def crop_distant_horizon_roi(jpeg_bytes: bytes, target_width: int = 384) -> bytes:
+    """阶段一低延迟加速：裁剪远处道路视界 ROI（y: 22%~78%, x: 8%~92%）并压缩体积，显著降低 VLM 视觉 Token 与传输延迟."""
+    if not jpeg_bytes or len(jpeg_bytes) < 512:
+        return jpeg_bytes
+    try:
+        import cv2  # type: ignore
+
+        roi = _extract_horizon_roi_bgr(jpeg_bytes, target_width=target_width)
+        if roi is None:
+            return jpeg_bytes
         ok, enc = cv2.imencode(".jpg", roi, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
         return bytes(enc.tobytes()) if ok else jpeg_bytes
     except Exception:
@@ -137,6 +154,14 @@ class LocalEdgeHazardClassifier:
         self._meta: Dict[str, Any] = {}
         self._model_path: Optional[Path] = None
         self._load_attempted = False
+        self._img_size: int = 224
+        self._mean: Any = None
+        self._std: Any = None
+        self._classes: List[str] = [
+            "landslide", "fallen_tree", "rockfall", "flooded_road", "road_work", "animal_crossing", "clear"
+        ]
+        self._danger_thr: float = 0.52
+        self._arch: str = "edge_onnx"
 
     def _find_model_files(self) -> Tuple[Optional[Path], Optional[Path]]:
         for base in _EDGE_MODEL_SEARCH_DIRS:
@@ -160,15 +185,27 @@ class LocalEdgeHazardClassifier:
                 return False
             try:
                 import cv2  # type: ignore
+                import numpy as np  # type: ignore
 
                 self._net = cv2.dnn.readNetFromONNX(str(onnx_p))
                 self._model_path = onnx_p
                 if meta_p is not None:
                     self._meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                self._img_size = int(self._meta.get("img_size", 224))
+                self._mean = np.array(self._meta.get("mean", [0.485, 0.456, 0.406]), dtype=np.float32)
+                self._std = np.array(self._meta.get("std", [0.229, 0.224, 0.225]), dtype=np.float32)
+                self._classes = list(
+                    self._meta.get(
+                        "classes",
+                        ["landslide", "fallen_tree", "rockfall", "flooded_road", "road_work", "animal_crossing", "clear"],
+                    )
+                )
+                self._danger_thr = float(self._meta.get("danger_threshold", 0.52))
+                self._arch = str(self._meta.get("arch", "edge_onnx"))
                 logger.info(
                     "松果本机离线端侧路障模型已加载: %s (arch=%s)",
                     onnx_p.name,
-                    self._meta.get("arch", "onnx"),
+                    self._arch,
                 )
                 return True
             except Exception as exc:
@@ -202,29 +239,25 @@ class LocalEdgeHazardClassifier:
             "false_alarm_rate": metrics.get("false_alarm_rate"),
         }
 
-    def predict(self, roi_jpeg: bytes) -> Optional[HazardScanResult]:
-        if not roi_jpeg or not self._ensure_loaded():
+    def predict(self, roi_jpeg: bytes, bgr: Any = None) -> Optional[HazardScanResult]:
+        if (not roi_jpeg and bgr is None) or not self._ensure_loaded():
             return None
         t0 = time.perf_counter()
         try:
             import cv2  # type: ignore
             import numpy as np  # type: ignore
 
-            arr = np.frombuffer(roi_jpeg, dtype=np.uint8)
-            bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if bgr is None:
+                arr = np.frombuffer(roi_jpeg, dtype=np.uint8)
+                bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             if bgr is None:
                 return None
 
-            img_size = int(self._meta.get("img_size", 224))
-            mean = np.array(self._meta.get("mean", [0.485, 0.456, 0.406]), dtype=np.float32)
-            std = np.array(self._meta.get("std", [0.229, 0.224, 0.225]), dtype=np.float32)
-            classes: List[str] = list(
-                self._meta.get(
-                    "classes",
-                    ["landslide", "fallen_tree", "rockfall", "flooded_road", "road_work", "animal_crossing", "clear"],
-                )
-            )
-            danger_thr = float(self._meta.get("danger_threshold", 0.52))
+            img_size = self._img_size
+            mean = self._mean if self._mean is not None else np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = self._std if self._std is not None else np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            classes = self._classes
+            danger_thr = self._danger_thr
 
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             resized = cv2.resize(rgb, (img_size, img_size), interpolation=cv2.INTER_AREA)
@@ -256,7 +289,6 @@ class LocalEdgeHazardClassifier:
 
             meta = HAZARD_CATALOG[pred_key]
             latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
-            arch = str(self._meta.get("arch", "edge_onnx"))
             return HazardScanResult(
                 hazard=pred_key,
                 label_zh=meta["label_zh"],
@@ -265,7 +297,7 @@ class LocalEdgeHazardClassifier:
                 confidence=round(top_prob, 3),
                 detail=meta["short_alert"],
                 latency_ms=latency_ms,
-                engine=f"pinecam_local:{arch}",
+                engine=f"pinecam_local:{self._arch}",
                 timestamp=time.time(),
             )
         except Exception as exc:
@@ -379,41 +411,61 @@ class DistantHazardDetector:
                 timestamp=time.time(),
             )
 
-        roi_jpeg = crop_distant_horizon_roi(jpeg_bytes or b"")
+        raw_jpeg = jpeg_bytes or b""
         mode = self.engine_mode
+        roi_jpeg_cache: Optional[bytes] = None
+        roi_bgr_cache: Any = None
+        roi_bgr_loaded = False
+
+        def _get_roi_bgr() -> Any:
+            nonlocal roi_bgr_cache, roi_bgr_loaded
+            if not roi_bgr_loaded:
+                roi_bgr_loaded = True
+                roi_bgr_cache = _extract_horizon_roi_bgr(raw_jpeg)
+            return roi_bgr_cache
+
+        def _get_roi_jpeg() -> bytes:
+            nonlocal roi_jpeg_cache
+            if roi_jpeg_cache is None:
+                roi_jpeg_cache = crop_distant_horizon_roi(raw_jpeg)
+            return roi_jpeg_cache
 
         if mode == "vlm_first":
-            vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+            vlm_res = self._scan_via_vlm(_get_roi_jpeg(), t0)
             if vlm_res is not None:
                 return vlm_res
-            if roi_jpeg and self.local_edge.is_available():
-                local_res = self.local_edge.predict(roi_jpeg)
+            if raw_jpeg and self.local_edge.is_available():
+                local_res = self.local_edge.predict(raw_jpeg, bgr=_get_roi_bgr())
                 if local_res is not None:
                     return local_res
         elif mode == "hybrid":
-            local_res = self.local_edge.predict(roi_jpeg) if (roi_jpeg and self.local_edge.is_available()) else None
+            local_res = (
+                self.local_edge.predict(raw_jpeg, bgr=_get_roi_bgr())
+                if (raw_jpeg and self.local_edge.is_available())
+                else None
+            )
             if local_res is not None:
                 if local_res.hazard != "clear":
-                    vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+                    vlm_res = self._scan_via_vlm(_get_roi_jpeg(), t0)
                     if vlm_res is not None:
                         vlm_res.engine = f"hybrid:{local_res.engine}+{vlm_res.engine}"
                         return vlm_res
                 return local_res
-            vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+            vlm_res = self._scan_via_vlm(_get_roi_jpeg(), t0)
             if vlm_res is not None:
                 return vlm_res
         elif mode == "local_only":
-            if roi_jpeg and self.local_edge.is_available():
-                local_res = self.local_edge.predict(roi_jpeg)
+            if raw_jpeg and self.local_edge.is_available():
+                local_res = self.local_edge.predict(raw_jpeg, bgr=_get_roi_bgr())
                 if local_res is not None:
                     return local_res
         else:
-            # 默认 local_first：松果本机离线模型绝对优先，仅在本机未安装模型时才回退云端/服务器 VLM
-            if roi_jpeg and self.local_edge.is_available():
-                local_res = self.local_edge.predict(roi_jpeg)
+            # 默认 local_first：松果本机离线模型绝对优先（零二次 JPEG 编解码），仅在本机未安装模型时才回退云端/服务器 VLM
+            if raw_jpeg and self.local_edge.is_available():
+                local_res = self.local_edge.predict(raw_jpeg, bgr=_get_roi_bgr())
                 if local_res is not None:
                     return local_res
-            vlm_res = self._scan_via_vlm(roi_jpeg, t0)
+            vlm_res = self._scan_via_vlm(_get_roi_jpeg(), t0)
             if vlm_res is not None:
                 return vlm_res
 

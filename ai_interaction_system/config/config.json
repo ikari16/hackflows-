@@ -168,6 +168,7 @@
     "width": 640,
     "height": 480,
     "jpeg_quality": 78,
+    "warm_idle_sec": 15.0,
     "save_dir": "./cache/snapshots"
   },
   "reminders": {
@@ -184,7 +185,7 @@
   },
   "hazard_watch": {
     "enabled": false,
-    "interval_sec": 3.5
+    "interval_sec": 2.0
   },
   "audio": {
     "sample_rate": 16000,

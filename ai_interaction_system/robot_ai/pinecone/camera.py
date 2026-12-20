@@ -35,9 +35,10 @@ class RearRoadCamera:
         self.height: int = int(cam_cfg.get("height", 384))
         self.jpeg_quality: int = int(cam_cfg.get("jpeg_quality", 80))
         self.stream_fps: float = float(cam_cfg.get("stream_fps", 15.0))
+        self.warm_idle_sec: float = max(3.0, float(cam_cfg.get("warm_idle_sec", 15.0)))
         self._lock = threading.Lock()
 
-        # 按需高帧率流式子进程状态（有浏览器观看实时流时常驻 15fps，无人观看 3 秒后自动 close 释放 AX_POOL）
+        # 按需高帧率流式子进程状态（有浏览器观看实时流或高频巡检拍照时保活复用，闲置 warm_idle_sec 后自动 close 释放 AX_POOL）
         self._stream_lock = threading.Lock()
         self._stream_cond = threading.Condition(self._stream_lock)
         self._stream_proc: Optional[subprocess.Popen] = None
@@ -46,6 +47,7 @@ class RearRoadCamera:
         self._latest_frame: Optional[bytes] = None
         self._latest_frame_seq: int = 0
         self._latest_frame_mono: float = 0.0
+        self._last_request_mono: float = 0.0
         self._idle_timer: Optional[threading.Timer] = None
         self._streamer_script = (
             Path(__file__).resolve().parent.parent.parent / "scripts" / "starcone_cam_streamer.py"
@@ -141,13 +143,23 @@ class RearRoadCamera:
                     self._stream_proc = None
                 self._stream_cond.notify_all()
 
-    def _stop_streamer_now(self) -> None:
+    def _stop_streamer_now(self, only_if_idle: bool = False) -> None:
         with self._stream_lock:
+            if only_if_idle:
+                if self._stream_clients > 0:
+                    return
+                idle_for = time.monotonic() - self._last_request_mono
+                remaining = self.warm_idle_sec - idle_for
+                if remaining > 0.15:
+                    self._ensure_idle_timer_locked(delay_sec=remaining)
+                    return
             if self._idle_timer is not None:
                 self._idle_timer.cancel()
                 self._idle_timer = None
             proc = self._stream_proc
             self._stream_proc = None
+            self._latest_frame = None
+            self._latest_frame_mono = 0.0
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -159,27 +171,45 @@ class RearRoadCamera:
                     pass
             logger.info("高帧率镜头推流已空闲停止，AX_POOL 已完全释放")
 
-    def _schedule_idle_stop(self) -> None:
+    def _ensure_idle_timer_locked(self, delay_sec: Optional[float] = None) -> None:
+        if self._stream_clients > 0:
+            return
+        if self._idle_timer is not None and self._idle_timer.is_alive():
+            return
+        delay = self.warm_idle_sec if delay_sec is None else max(0.5, float(delay_sec))
+        t = threading.Timer(delay, self._maybe_idle_stop)
+        t.daemon = True
+        self._idle_timer = t
+        t.start()
+
+    def _schedule_idle_stop(self, delay_sec: Optional[float] = None) -> None:
         with self._stream_lock:
             if self._stream_clients > 0:
                 return
             if self._idle_timer is not None:
                 self._idle_timer.cancel()
-            t = threading.Timer(3.0, self._maybe_idle_stop)
-            t.daemon = True
-            self._idle_timer = t
-            t.start()
+                self._idle_timer = None
+            self._ensure_idle_timer_locked(delay_sec=delay_sec)
 
     def _maybe_idle_stop(self) -> None:
         with self._stream_lock:
+            self._idle_timer = None
             if self._stream_clients > 0:
                 return
-        self._stop_streamer_now()
+            if self._stream_proc is None or self._stream_proc.poll() is not None:
+                return
+            idle_for = time.monotonic() - self._last_request_mono
+            remaining = self.warm_idle_sec - idle_for
+            if remaining > 0.15:
+                self._ensure_idle_timer_locked(delay_sec=remaining)
+                return
+        self._stop_streamer_now(only_if_idle=True)
 
     def iter_mjpeg_frames(self, max_fps: float = 15.0) -> Iterator[bytes]:
         """持续产出高帧率 JPEG 帧供 HTTP multipart/x-mixed-replace 推流使用."""
         with self._stream_lock:
             self._stream_clients += 1
+            self._last_request_mono = time.monotonic()
         use_streamer = self._ensure_streamer_running()
         min_interval = 1.0 / max(1.0, min(25.0, max_fps))
         last_seq = 0
@@ -210,19 +240,68 @@ class RearRoadCamera:
         finally:
             with self._stream_lock:
                 self._stream_clients = max(0, self._stream_clients - 1)
+                self._last_request_mono = time.monotonic()
             self._schedule_idle_stop()
 
+    def _capture_via_warm_streamer(self, wait_timeout: float = 4.0) -> Optional[bytes]:
+        """在松果 MaixPy 环境下保活复用常驻推流子进程，避免每 1-2s 巡检重复冷启动与 15 帧 ISP 预热."""
+        if not self._has_maix() or not self._streamer_script.exists():
+            return None
+        if not self._ensure_streamer_running():
+            return None
+        deadline = time.monotonic() + max(0.5, wait_timeout)
+        with self._stream_cond:
+            self._last_request_mono = time.monotonic()
+            while True:
+                now = time.monotonic()
+                if (
+                    self._stream_proc is not None
+                    and self._stream_proc.poll() is None
+                    and self._latest_frame is not None
+                    and (now - self._latest_frame_mono) < 2.0
+                ):
+                    frame = self._latest_frame
+                    self._last_request_mono = now
+                    self._ensure_idle_timer_locked()
+                    return frame
+                if self._stream_proc is None or self._stream_proc.poll() is not None:
+                    return None
+                rem = deadline - now
+                if rem <= 0:
+                    return None
+                self._stream_cond.wait(timeout=min(0.5, rem))
+
     def capture_jpeg(self, allow_fallback: bool = True) -> Optional[bytes]:
-        """抓取一帧后置摄像头 JPEG；若实时流正运行则毫秒级复用最新帧，否则独立子进程安全单拍."""
+        """抓取一帧后置摄像头 JPEG；松果环境下优先复用热态常驻流（<10ms，闲置自动释放 AX_POOL），否则安全单拍."""
+        now = time.monotonic()
         with self._stream_lock:
             if (
                 self._stream_proc is not None
                 and self._stream_proc.poll() is None
                 and self._latest_frame is not None
-                and (time.monotonic() - self._latest_frame_mono) < 2.0
+                and (now - self._latest_frame_mono) < 2.0
             ):
+                self._last_request_mono = now
+                self._ensure_idle_timer_locked()
                 return self._latest_frame
         with self._lock:
+            # 双检：若并行请求刚刚拉起常驻流，直接毫秒级复用
+            now2 = time.monotonic()
+            with self._stream_lock:
+                if (
+                    self._stream_proc is not None
+                    and self._stream_proc.poll() is None
+                    and self._latest_frame is not None
+                    and (now2 - self._latest_frame_mono) < 2.0
+                ):
+                    self._last_request_mono = now2
+                    self._ensure_idle_timer_locked()
+                    return self._latest_frame
+            if self._has_maix() and self._streamer_script.exists():
+                warm_jpg = self._capture_via_warm_streamer(wait_timeout=4.0)
+                if warm_jpg:
+                    return warm_jpg
+                self._stop_streamer_now()
             return self._capture_jpeg_unlocked(allow_fallback=allow_fallback)
 
     def _capture_maixpy_subprocess(self) -> Optional[bytes]:

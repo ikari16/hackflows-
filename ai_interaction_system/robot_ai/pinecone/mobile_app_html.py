@@ -140,6 +140,21 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     color: var(--text); backdrop-filter: blur(6px);
   }
   .cam-empty { color: var(--text-3); font-size: 12.5px; padding: 16px; text-align: center; }
+  .freq-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-top: 2px;
+  }
+  .freq-seg {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  .freq-seg button {
+    min-height: 26px; padding: 0 11px; border: none; border-radius: 6px;
+    background: transparent; color: var(--text-3); font-size: 11.5px; font-family: var(--mono);
+  }
+  .freq-seg button.active {
+    background: var(--inv-bg); color: var(--inv-text); font-weight: 600;
+  }
 
   /* Muse 消息体 */
   .msg-bubble {
@@ -336,7 +351,15 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="g2">
       <button class="sm danger" id="appDashBtn" onclick="toggleAppDash()">行车记录仪：开始录影</button>
-      <button class="sm" id="patrolBtn" onclick="togglePatrol()">开启自动巡检 (8s)</button>
+      <button class="sm" id="patrolBtn" onclick="togglePatrol()">每 2s 自动巡检</button>
+    </div>
+    <div class="freq-row">
+      <span class="sub">自动巡检频率</span>
+      <div class="freq-seg" id="patrolFreqSeg">
+        <button data-iv="1" onclick="setPatrolFreq(1)">1s</button>
+        <button class="active" data-iv="2" onclick="setPatrolFreq(2)">2s</button>
+        <button data-iv="3" onclick="setPatrolFreq(3)">3s</button>
+      </div>
     </div>
   </section>
 
@@ -363,6 +386,9 @@ const MODE_ZH = {highway_guard:"长途护航", traffic_relax:"堵车解压", dem
 
 let curWakeStatus = "standby";
 let curPatrolEnabled = false;
+let curPatrolIntervalSec = 2.0;
+let patrolFreqDirty = false;
+let appRefreshing = false;
 let curAppDashOn = false;
 let appLiveOn = false;
 let lastExecTaskId = "";
@@ -468,9 +494,44 @@ function toggleAppDash() {
   }
 }
 
+function fmtSec(sec) {
+  const n = parseFloat(sec);
+  if (!Number.isFinite(n) || n <= 0) return "2s";
+  return (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1)) + "s";
+}
+
+function renderPatrolFreqPills(iv) {
+  document.querySelectorAll("#patrolFreqSeg button").forEach(b => {
+    b.classList.toggle("active", Math.abs(parseFloat(b.dataset.iv) - iv) < 0.05);
+  });
+}
+
+function setPatrolFreq(sec) {
+  const iv = parseFloat(sec);
+  if (!Number.isFinite(iv) || iv <= 0) return;
+  curPatrolIntervalSec = iv;
+  patrolFreqDirty = true;
+  renderPatrolFreqPills(iv);
+  const ivStr = fmtSec(iv);
+  if (curPatrolEnabled) {
+    postApi("/api/v1/hazard/patrol", {enabled: true, interval_sec: iv}, `巡检间隔已调至每 ${ivStr}`).finally(() => {
+      patrolFreqDirty = false;
+    });
+  } else {
+    document.getElementById("patrolBtn").textContent = `每 ${ivStr} 自动巡检`;
+    toast(`巡检频率已设为每 ${ivStr}`);
+  }
+}
+
 function togglePatrol() {
   const nxt = !curPatrolEnabled;
-  postApi("/api/v1/hazard/patrol", {enabled: nxt, interval_sec: 8}, nxt ? "已开启后置镜头自动巡检" : "已关闭自动巡检");
+  const iv = curPatrolIntervalSec || 2.0;
+  patrolFreqDirty = false;
+  postApi(
+    "/api/v1/hazard/patrol",
+    {enabled: nxt, interval_sec: iv},
+    nxt ? `已开启每 ${fmtSec(iv)} 自动巡检` : "已关闭自动巡检"
+  );
 }
 
 function showCamImage(url, badge) {
@@ -583,6 +644,8 @@ function renderMuse(muse) {
 }
 
 async function refresh() {
+  if (appRefreshing) return;
+  appRefreshing = true;
   try {
     const data = await (await fetch("/api/v1/state")).json();
     const ui = data.ui_state || {};
@@ -643,11 +706,17 @@ async function refresh() {
 
     // 后置巡检与画面
     curPatrolEnabled = Boolean(patrol.enabled);
+    const liveIv = parseFloat(patrol.interval_sec);
+    if (Number.isFinite(liveIv) && liveIv > 0 && (curPatrolEnabled || !patrolFreqDirty)) {
+      curPatrolIntervalSec = liveIv;
+      renderPatrolFreqPills(liveIv);
+    }
+    const ivStr = fmtSec(curPatrolEnabled && Number.isFinite(liveIv) && liveIv > 0 ? liveIv : curPatrolIntervalSec);
     document.getElementById("patrolStat").textContent = curPatrolEnabled
-      ? `自动巡检中 (${patrol.scan_count || 0}次)`
-      : (patrol.last_summary || "巡检关闭");
+      ? `每 ${ivStr} 自动巡检 (${patrol.scan_count || 0}次)`
+      : (patrol.last_summary || `巡检关闭 · 每 ${ivStr}`);
     const pBtn = document.getElementById("patrolBtn");
-    pBtn.textContent = curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检 (8s)";
+    pBtn.textContent = curPatrolEnabled ? `关闭巡检 (每 ${ivStr})` : `每 ${ivStr} 自动巡检`;
     pBtn.className = curPatrolEnabled ? "sm ok" : "sm";
 
     const dc = data.dashcam || {};
@@ -677,7 +746,9 @@ async function refresh() {
     (rem.permanent_items || []).forEach(it => chips.push(`<span class="chip">${it.name || it}</span>`));
     (rem.temp_items || []).forEach(it => chips.push(`<span class="chip temp">临时: ${it.name}</span>`));
     document.getElementById("remChips").innerHTML = chips.join("") || '<span class="sub">暂无下车物品</span>';
-  } catch (e) {}
+  } catch (e) {} finally {
+    appRefreshing = false;
+  }
 }
 
 async function loadInitMeta() {
@@ -705,7 +776,7 @@ async function loadInitMeta() {
 
 loadInitMeta();
 refresh();
-setInterval(refresh, 1100);
+setInterval(refresh, 800);
 </script>
 </body>
 </html>

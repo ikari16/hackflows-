@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>StarCone 实拍路障演示图库（手机全屏播放）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; background: #000; color: #f2f5f8; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }
+  #photo { width: 100vw; height: 100vh; object-fit: cover; transition: opacity .15s ease; user-select: none; -webkit-user-drag: none; }
+  body.fit-contain #photo { object-fit: contain; }
+  .hud { position: fixed; left: 0; right: 0; z-index: 20; transition: opacity .2s ease; }
+  body.clean .hud { opacity: 0; pointer-events: none; }
+  #topBar { top: 0; padding: calc(env(safe-area-inset-top, 8px) + 8px) 14px 10px; background: linear-gradient(180deg, rgba(0,0,0,.82), rgba(0,0,0,0)); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #title { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+  #sub { font-size: 12px; color: #9aa7b8; margin-top: 2px; }
+  .pill { background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+  .pill.on { background: #1e9e5a; border-color: #2ecc71; }
+  #bottomBar { bottom: 0; padding: 10px 12px calc(env(safe-area-inset-bottom, 10px) + 10px); background: linear-gradient(0deg, rgba(0,0,0,.88), rgba(0,0,0,0)); }
+  #chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+  #chips::-webkit-scrollbar { display: none; }
+  .chip { flex: 0 0 auto; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.14); color: #dce3ec; font-size: 12px; cursor: pointer; }
+  .chip.active { background: #fff; color: #0b0d10; font-weight: 700; border-color: #fff; }
+  #controls { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+  .btn { flex: 1; padding: 9px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: rgba(25,29,36,.85); color: #fff; font-size: 13px; font-weight: 600; text-align: center; cursor: pointer; }
+  #hint { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); background: rgba(0,0,0,.72); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .25s; z-index: 30; }
+  #hint.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="photo" src="01_landslide_99.jpg" alt="road hazard" />
+</div>
+
+<div id="topBar" class="hud">
+  <div>
+    <div id="title">1/10 · 山体滑坡（泥石流塌方）</div>
+    <div id="sub">松果本机 MobileNetV2 实测置信度：99.2% · 轻点画面隐藏文字全屏对准后置镜头</div>
+  </div>
+  <button class="pill" id="fitBtn" onclick="toggleFit(event)">铺满屏</button>
+</div>
+
+<div id="bottomBar" class="hud">
+  <div id="chips"></div>
+  <div id="controls">
+    <div class="btn" onclick="step(-1, event)">‹ 上一张</div>
+    <div class="btn" id="autoBtn" onclick="toggleAuto(event)">自动轮播</div>
+    <div class="btn" onclick="toggleClean(event)">纯图模式</div>
+    <div class="btn" onclick="step(1, event)">下一张 ›</div>
+  </div>
+</div>
+
+<div id="hint">轻点画面恢复按钮 · 左右滑动切图</div>
+
+<script>
+const ITEMS = [
+  { file: "01_landslide_99.jpg", name: "山体滑坡（泥石流）", score: "99.2%" },
+  { file: "02_landslide_highway_92.jpg", name: "高速山体塌方", score: "92.1%" },
+  { file: "03_rockfall_99.jpg", name: "山路巨石落石", score: "98.8%" },
+  { file: "04_rockfall_boulders_96.jpg", name: "大面积落石阻道", score: "96.2%" },
+  { file: "05_flooded_road_98.jpg", name: "路面深积水涉水", score: "97.9%" },
+  { file: "06_fallen_tree_dashcam_90.jpg", name: "大树横倒（车内视角）", score: "90.2%" },
+  { file: "07_fallen_tree_road_84.jpg", name: "连根拔起倒树阻路", score: "84.2%" },
+  { file: "08_animal_cow_91.jpg", name: "奶牛横穿高速公路", score: "90.6%" },
+  { file: "09_animal_sheep_98.jpg", name: "羊群横穿国道", score: "98.4%" },
+  { file: "10_road_work_cones_94.jpg", name: "道路施工锥桶围挡", score: "94.0%" },
+];
+
+let idx = 0;
+let autoTimer = null;
+let touchX = null;
+
+function render() {
+  const it = ITEMS[idx];
+  document.getElementById("photo").src = it.file;
+  document.getElementById("title").textContent = `${idx + 1}/${ITEMS.length} · ${it.name}`;
+  document.getElementById("sub").textContent = `松果本机实测置信度 ${it.score} · 建议横屏+纯图模式对准松果背面镜头 15~25cm`;
+  const chips = document.getElementById("chips");
+  chips.innerHTML = ITEMS.map((x, i) =>
+    `<div class="chip ${i === idx ? 'active' : ''}" onclick="go(${i}, event)">${i + 1}. ${x.name}</div>`
+  ).join("");
+  const act = chips.querySelector(".chip.active");
+  if (act) act.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+}
+
+function go(i, e) {
+  if (e) e.stopPropagation();
+  idx = (i + ITEMS.length) % ITEMS.length;
+  render();
+}
+function step(d, e) { go(idx + d, e); }
+
+function flashHint(msg) {
+  const h = document.getElementById("hint");
+  h.textContent = msg;
+  h.classList.add("show");
+  clearTimeout(h._t);
+  h._t = setTimeout(() => h.classList.remove("show"), 1600);
+}
+
+function toggleClean(e) {
+  if (e) e.stopPropagation();
+  const isClean = document.body.classList.toggle("clean");
+  if (isClean) flashHint("纯图模式 · 轻点画面恢复按钮，左右滑动切图");
+}
+
+function toggleFit(e) {
+  if (e) e.stopPropagation();
+  const contain = document.body.classList.toggle("fit-contain");
+  document.getElementById("fitBtn").textContent = contain ? "原比例" : "铺满屏";
+}
+
+function toggleAuto(e) {
+  if (e) e.stopPropagation();
+  const btn = document.getElementById("autoBtn");
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+    btn.textContent = "自动轮播";
+    btn.classList.remove("on");
+  } else {
+    autoTimer = setInterval(() => step(1), 5000);
+    btn.textContent = "轮播中 5s";
+    btn.classList.add("on");
+    document.body.classList.add("clean");
+    flashHint("已开启每 5 秒自动轮播（纯图模式）");
+  }
+}
+
+document.getElementById("stage").addEventListener("click", () => toggleClean());
+document.getElementById("stage").addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+document.getElementById("stage").addEventListener("touchend", (e) => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) > 45) step(dx < 0 ? 1 : -1);
+}, { passive: true });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight" || e.key === " ") step(1);
+  if (e.key === "ArrowLeft") step(-1);
+  if (e.key === "f" || e.key === "F") toggleClean();
+});
+
+render();
+</script>
+</body>
+</html>

@@ -171,7 +171,7 @@ class _StatePoller:
                 "last_triggered_word": "",
             },
         }
-        self.patrol_state: dict = {"enabled": False, "scan_count": 0, "last_summary": ""}
+        self.patrol_state: dict = {"enabled": False, "interval_sec": 2.0, "scan_count": 0, "last_summary": ""}
         self.mcp_state: dict = {"enabled_mcp_count": 0, "total_discovered_tools": 0, "enabled_channel_count": 0}
         self.active_mode: str = "demo_booth"
         self.volume_pct: int = 80
@@ -461,6 +461,10 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
             ui, wk, vol_pct, pt_state, cur_mode, mcp_st = poller.get()
             patrol_on = bool(pt_state.get("enabled", False))
             patrol_cnt = int(pt_state.get("scan_count", 0))
+            try:
+                patrol_iv = float(pt_state.get("interval_sec", 2.0))
+            except (TypeError, ValueError):
+                patrol_iv = 2.0
             mcp_cnt = int(mcp_st.get("enabled_mcp_count", 0))
             mcp_tools = int(mcp_st.get("total_discovered_tools", 0))
             bot_cnt = int(mcp_st.get("enabled_channel_count", 0))
@@ -631,9 +635,9 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                             _post_json_async(
                                 api_base,
                                 "/api/v1/hazard/patrol",
-                                {"enabled": nxt_pt, "interval_sec": 8},
+                                {"enabled": nxt_pt, "interval_sec": 2.0},
                             )
-                            show_msg("后置镜头自动巡检已开启 (每8秒)" if nxt_pt else "后置镜头自动巡检已关闭")
+                            show_msg("后置镜头自动巡检已开启 (每2s)" if nxt_pt else "后置镜头自动巡检已关闭")
                         elif _in_rect(tx, ty, T1_LAND):
                             poller.patch_optimistic(active_hazard={"hazard": "landslide", "label_zh": "山体滑坡"}, tuanzi_state="obstacle", hold_sec=1.0)
                             _post_json_async(api_base, "/api/v1/hazard/scan", {"simulated_hazard": "landslide", "synthesize_audio": False})
@@ -805,7 +809,7 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                 skin_zh = SKIN_NAMES_ZH.get(skin, skin)
                 st_zh = STATE_ZH.get(t_state, t_state)
                 load_zh = "高负荷" if driving_load == "high" else "平稳"
-                pt_tag = " · 巡检中" if patrol_on else ""
+                pt_tag = f" · 巡检{patrol_iv:g}s" if patrol_on else ""
                 cloud_tag = f" · 云端{mcp_cnt + bot_cnt}" if (mcp_cnt + bot_cnt) > 0 else ""
                 if moku_count > 0:
                     line1 = f"{skin_zh} · {st_zh} · 功德 {moku_count} · 音量 {vol_pct}%{pt_tag}{cloud_tag}"
@@ -885,7 +889,7 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                     _draw_flat_btn(
                         canvas, image, T1_PATROL,
                         "巡检：运行中" if patrol_on else "自动巡检：关",
-                        f"已扫 {patrol_cnt} 帧 · 每8s" if patrol_on else "点此开启前路巡检",
+                        f"已扫 {patrol_cnt} 帧 · 每{patrol_iv:g}s" if patrol_on else "点此开启前路巡检",
                         active=patrol_on,
                         accent_bar=None if patrol_on else C_AMBER,
                         scale=0.82,

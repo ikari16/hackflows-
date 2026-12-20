@@ -865,13 +865,25 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               <div style="display:flex;flex-direction:column;gap:10px;">
                 <div class="g2">
                   <button class="primary" id="vehRealScanBtn" onclick="realCameraScanVeh()">拍照并识别路障</button>
-                  <button id="vehPatrolBtn" onclick="togglePatrolVeh()">开启自动巡检 (8s)</button>
+                  <button id="vehPatrolBtn" onclick="togglePatrolVeh()">开启自动巡检 (每 2s)</button>
                   <button id="vehLiveBtn" onclick="toggleLiveFeed()">开启高清实时流 (15fps)</button>
                   <button class="ghost" onclick="refreshCamPreviewVeh()">手动拍一帧</button>
                 </div>
-                <div class="row" style="flex-wrap:wrap;">
-                  <button class="sm ghost" id="vehRoiBtn" onclick="toggleRoiOverlay()">隐藏 ROI 框</button>
-                  <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
+                <div class="row" style="flex-wrap:wrap;justify-content:space-between;">
+                  <div class="row" style="gap:6px;flex-wrap:wrap;">
+                    <span class="mono" style="font-size:11.5px;color:var(--text-3);">巡检间隔</span>
+                    <select id="patrolIntervalSel" onchange="onPatrolIntervalChange(this.value)" style="width:auto;min-width:136px;min-height:30px;padding:3px 9px;font-size:12px;">
+                      <option value="1">1s（极速）</option>
+                      <option value="1.5">1.5s（高频）</option>
+                      <option value="2" selected>2s（推荐）</option>
+                      <option value="3">3s（均衡）</option>
+                      <option value="5">5s（省电）</option>
+                    </select>
+                  </div>
+                  <div class="row" style="gap:6px;">
+                    <button class="sm ghost" id="vehRoiBtn" onclick="toggleRoiOverlay()">隐藏 ROI 框</button>
+                    <button class="sm ok" onclick="doPost('/api/v1/hazard/clear',{},'解除路障警报')">解除警报</button>
+                  </div>
                 </div>
 
                 <div class="bridge-box" style="gap:6px;">
@@ -1100,6 +1112,9 @@ let curTuanziState = "idle";
 let curWakeStatus = "standby";
 let curPendingMuse = null;
 let curPatrolEnabled = false;
+let curPatrolIntervalSec = 2.0;
+let patrolSelDirty = false;
+let stateRefreshing = false;
 let curDashRecording = false;
 let liveStreamActive = false;
 let liveFeedBusy = false;
@@ -1494,8 +1509,68 @@ async function realCameraScanVeh() {
     if (b) { b.textContent = "拍照并识别路障"; b.disabled = false; }
   }
 }
+function fmtIntervalSec(sec) {
+  const n = parseFloat(sec);
+  if (!Number.isFinite(n) || n <= 0) return "2s";
+  return (Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1)) + "s";
+}
+function getSelectedPatrolInterval() {
+  const sel = document.getElementById("patrolIntervalSel");
+  const n = parseFloat(sel ? sel.value : curPatrolIntervalSec);
+  return Number.isFinite(n) && n > 0 ? n : 2.0;
+}
+function syncPatrolIntervalSelect(liveIv) {
+  const sel = document.getElementById("patrolIntervalSel");
+  if (!sel || document.activeElement === sel) return;
+  let matched = null;
+  for (const opt of sel.options) {
+    if (Math.abs(parseFloat(opt.value) - liveIv) < 0.05) {
+      matched = opt.value;
+      break;
+    }
+  }
+  if (matched !== null) {
+    sel.value = matched;
+  } else {
+    let custom = sel.querySelector('option[data-custom="1"]');
+    if (!custom) {
+      custom = document.createElement("option");
+      custom.dataset.custom = "1";
+      sel.appendChild(custom);
+    }
+    custom.value = String(liveIv);
+    custom.textContent = `${fmtIntervalSec(liveIv)}（自定义）`;
+    sel.value = custom.value;
+  }
+}
 function togglePatrolVeh() {
-  doPost("/api/v1/hazard/patrol", {enabled: !curPatrolEnabled, interval_sec: 8}, curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检");
+  const iv = getSelectedPatrolInterval();
+  curPatrolIntervalSec = iv;
+  patrolSelDirty = false;
+  const nxt = !curPatrolEnabled;
+  doPost(
+    "/api/v1/hazard/patrol",
+    {enabled: nxt, interval_sec: iv},
+    nxt ? `开启自动巡检 (每 ${fmtIntervalSec(iv)})` : "关闭自动巡检"
+  );
+}
+function onPatrolIntervalChange(val) {
+  const iv = parseFloat(val);
+  if (!Number.isFinite(iv) || iv <= 0) return;
+  curPatrolIntervalSec = iv;
+  patrolSelDirty = true;
+  const ivText = fmtIntervalSec(iv);
+  const pbtn = document.getElementById("vehPatrolBtn");
+  if (pbtn && !curPatrolEnabled) {
+    pbtn.textContent = `开启自动巡检 (每 ${ivText})`;
+  }
+  if (curPatrolEnabled) {
+    doPost("/api/v1/hazard/patrol", {enabled: true, interval_sec: iv}, `巡检间隔调整为每 ${ivText}`).finally(() => {
+      patrolSelDirty = false;
+    });
+  } else {
+    toast(`自动巡检间隔已设为每 ${ivText}（开启后生效）`);
+  }
 }
 
 async function toggleDashcam() {
@@ -1806,6 +1881,8 @@ function renderWake(w) {
 }
 
 async function refreshState() {
+  if (stateRefreshing) return;
+  stateRefreshing = true;
   try {
     const data = await (await fetch("/api/v1/state")).json();
     document.getElementById("sbDot").className = "dot";
@@ -1866,11 +1943,20 @@ async function refreshState() {
     });
     const pt = data.patrol || {};
     curPatrolEnabled = Boolean(pt.enabled);
+    const liveIv = parseFloat(pt.interval_sec);
+    if (Number.isFinite(liveIv) && liveIv > 0) {
+      if (curPatrolEnabled || !patrolSelDirty) {
+        curPatrolIntervalSec = liveIv;
+        syncPatrolIntervalSelect(liveIv);
+      }
+    }
+    const activeIv = (curPatrolEnabled && Number.isFinite(liveIv) && liveIv > 0) ? liveIv : getSelectedPatrolInterval();
+    const ivText = fmtIntervalSec(activeIv);
     const pb = document.getElementById("vehPatrolBadge");
     const pbtn = document.getElementById("vehPatrolBtn");
-    if (pb) pb.textContent = curPatrolEnabled ? `自动巡检中 (${pt.scan_count || 0}次)` : (pt.last_summary || "巡检关闭");
+    if (pb) pb.textContent = curPatrolEnabled ? `自动巡检中 · 每 ${ivText} (${pt.scan_count || 0}次)` : (pt.last_summary || `巡检关闭 · 每 ${ivText}`);
     if (pbtn) {
-      pbtn.textContent = curPatrolEnabled ? "关闭自动巡检" : "开启自动巡检 (8s)";
+      pbtn.textContent = curPatrolEnabled ? `关闭自动巡检 (每 ${ivText})` : `开启自动巡检 (每 ${ivText})`;
       pbtn.className = curPatrolEnabled ? "ok" : "";
     }
     const snap = pt.last_snapshot_url || ui.last_snapshot_url || "";
@@ -1914,6 +2000,8 @@ async function refreshState() {
     document.getElementById("sbDot").className = "dot off";
     document.getElementById("mobDot").className = "dot off";
     document.getElementById("sbConn").textContent = "离线";
+  } finally {
+    stateRefreshing = false;
   }
 }
 
@@ -1921,7 +2009,7 @@ loadSettingsOnce();
 loadMcpHub();
 loadCameraInfo();
 refreshState();
-setInterval(refreshState, 1400);
+setInterval(refreshState, 750);
 </script>
 </body>
 </html>

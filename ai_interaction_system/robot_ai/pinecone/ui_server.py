@@ -851,6 +851,9 @@ DIRECTOR_HTML = r"""<!DOCTYPE html>
     <h2>2. 远距离非标突发路障低延迟预警（未录入导航的野外/山区长尾风险）</h2>
     <div class="btns">
       <button class="primary" onclick="post('/api/v1/hazard/scan', {synthesize_audio:true})">📷 后置镜头实时扫描远处路障 (VLM)</button>
+      <button class="ok" onclick="post('/api/v1/hazard/patrol', {enabled:true, interval_sec:2})">🔁 开启高频自动巡检 (每 2s)</button>
+      <button onclick="post('/api/v1/hazard/patrol', {enabled:true, interval_sec:1})">⚡ 极速巡检 (每 1s)</button>
+      <button onclick="post('/api/v1/hazard/patrol', {enabled:false})">⏹ 关闭自动巡检</button>
       <button class="danger" onclick="post('/api/v1/hazard/scan', {simulated_hazard:'landslide', synthesize_audio:true})">⚠️ 模拟预警：前方山体滑坡</button>
       <button class="danger" onclick="post('/api/v1/hazard/scan', {simulated_hazard:'fallen_tree', synthesize_audio:true})">🌳 模拟预警：横倒路面树木</button>
       <button class="danger" onclick="post('/api/v1/hazard/scan', {simulated_hazard:'rockfall', synthesize_audio:true})">🪨 模拟预警：塌方落石</button>
@@ -1007,7 +1010,7 @@ async function genSummary() {
   const data = await (await fetch("/api/v1/journal/summarize", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json();
   if (data.journal) render(data.journal);
 }
-loadJournal(); setInterval(loadJournal, 4000);
+loadJournal(); setInterval(loadJournal, 2000);
 </script>
 </body>
 </html>
@@ -1121,6 +1124,29 @@ class PineconeUIServer:
                             raw = target.read_bytes()
                             self.send_response(HTTPStatus.OK)
                             self.send_header("Content-Type", "image/png")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+                            return
+                if self.path in ("/demo-hazards", "/demo-hazards/", "/hazards"):
+                    self.send_response(HTTPStatus.FOUND)
+                    self.send_header("Location", "/assets/demo_hazards/play.html")
+                    self.end_headers()
+                    return
+                if self.path.startswith("/assets/demo_hazards/"):
+                    rel = self.path.split("/assets/demo_hazards/", 1)[1].split("?", 1)[0]
+                    parts = [p for p in Path(rel).parts if p not in ("..", ".")]
+                    if len(parts) == 1:
+                        target = _ASSETS_DIR / "demo_hazards" / parts[0]
+                        if target.exists() and target.is_file():
+                            raw = target.read_bytes()
+                            ctype = (
+                                "text/html; charset=utf-8"
+                                if target.suffix.lower() == ".html"
+                                else ("image/png" if target.suffix.lower() == ".png" else "image/jpeg")
+                            )
+                            self.send_response(HTTPStatus.OK)
+                            self.send_header("Content-Type", ctype)
                             self.send_header("Content-Length", str(len(raw)))
                             self.end_headers()
                             self.wfile.write(raw)
