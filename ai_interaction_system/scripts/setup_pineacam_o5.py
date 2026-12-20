@@ -58,10 +58,10 @@ def generate_o5_config(
     audio["nearAgc"] = False
     if anti_self_interrupt:
         # 彻底杜绝播报尾音被自身回声触发 [打断] 吞掉最后几个字：
-        # swref 硬件播放管道固有延迟约 641ms + ALSA 缓冲 ~250ms，因此 gateTailMs 必须 >= 1150ms
+        # swref 硬件播放管道固有延迟约 641ms + ALSA 缓冲 ~250ms + 室内混响，gateTailMs=1800ms 且播放期彻底静音
         audio["micGateWhilePlaying"] = True
         audio["residualEchoGuard"] = True
-        audio["gateTailMs"] = 1150
+        audio["gateTailMs"] = 1800
         audio["micDuckWhilePlaying"] = 0.0
 
     if enable_background:

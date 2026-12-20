@@ -121,8 +121,13 @@ def _play_chime(wav_path: Path) -> None:
         pass
 
 
-def _apply_mic_hardware(muted: bool, sens: str) -> None:
-    ana, dig = SENS_GAINS.get(sens, (40, 15))
+def _apply_mic_hardware(muted: bool, sens: str, for_o5: bool = False) -> None:
+    # KWS 待机无外放时可用高数字增益提升唤醒距离；进入 O5 全双工对话时必须降回线性不削波增益，
+    # 防止喇叭声音把板载麦顶到 -4dBFS 饱和失真导致 AEC 失效、频繁触发 [打断] 吞掉尾音！
+    if for_o5:
+        ana, dig = (32, 12)
+    else:
+        ana, dig = SENS_GAINS.get(sens, (46, 28))
     cmds = [
         ["ADC MUTE", "on" if muted else "off"],
         ["RX LEFT ANA GAIN", "0" if muted else str(ana)],
@@ -277,7 +282,7 @@ class VoiceManager:
     def _start_o5_session(self, trigger_word: str, score: float, timeout_sec: int, sens: str, continuous: bool = False) -> None:
         self._stop_kws()
         self._stop_o5(play_sleep_tone=False)
-        _apply_mic_hardware(muted=False, sens=sens)
+        _apply_mic_hardware(muted=False, sens=sens, for_o5=True)
 
         if not continuous:
             _play_chime(self.chimes["wake"])
@@ -435,7 +440,7 @@ class VoiceManager:
                 cfg_changed = (version != self.active_cfg_version) or (mode != self.active_mode)
                 sens_changed = sens != self.active_sens
                 if sens_changed and self.o5_proc is not None:
-                    _apply_mic_hardware(muted=False, sens=sens)
+                    _apply_mic_hardware(muted=False, sens=sens, for_o5=True)
                     self.active_sens = sens
 
                 if cfg_changed:
