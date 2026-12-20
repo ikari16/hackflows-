@@ -13,6 +13,7 @@ systemctl stop launcher.service 2>/dev/null || true
 pkill -x "launcher_daemon" 2>/dev/null || true
 pkill -x "launcher" 2>/dev/null || true
 pkill -f "[s]tarcone_voice_manager.py" 2>/dev/null || true
+pkill -f "[s]tarcone_voice_emotion_daemon.py" 2>/dev/null || true
 pkill -f "[s]tarcone_kws_worker.py" 2>/dev/null || true
 pkill -x "o5-harness-rs" 2>/dev/null || true
 pkill -f "[f]eeder_camera.py" 2>/dev/null || true
