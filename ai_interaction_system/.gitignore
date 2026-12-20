@@ -11,6 +11,7 @@ venv/
 *.local.json
 models/
 *.wav
+!assets/voice_alerts/*.wav
 *.mp3
 
 # 系统临时文件
