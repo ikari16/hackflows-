@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import io
 import json
 import logging
 import re
@@ -12,6 +13,7 @@ import subprocess
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -733,6 +735,162 @@ class InteractionOrchestrator:
             return jpeg
         existing = self.journal.get_snapshot_path("latest_road.jpg")
         return existing.read_bytes() if existing is not None else None
+
+    def capture_travel_photo(self, caption: str = "", source: str = "web") -> Dict[str, Any]:
+        """调用后置摄像头真实抓拍一张旅拍照片并落盘至旅拍相册."""
+        jpeg = self._capture_camera_if_available(None)
+        if not jpeg:
+            return {
+                "ok": False,
+                "error": "camera_unavailable",
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        self.journal.snapshot_dir.mkdir(parents=True, exist_ok=True)
+        now_ts = time.time()
+        fname = f"travel_{time.strftime('%Y%m%d_%H%M%S', time.localtime(now_ts))}_{uuid.uuid4().hex[:4]}.jpg"
+        target = self.journal.snapshot_dir / fname
+        target.write_bytes(jpeg)
+
+        cap = str(caption or "").strip() or "旅拍实拍留影"
+        src = str(source or "web").strip() or "web"
+        photo_url = f"/api/v1/snapshots/{fname}"
+        download_url = f"/api/v1/media/download/photo/{fname}"
+
+        self.journal.record_event(
+            category="travel_photo",
+            title=cap[:28],
+            detail=cap,
+            emotion=Emotion.HAPPY.value,
+            engine=f"travel_photo:{src}",
+            snapshot_filename=fname,
+        )
+        self._record_snapshot_meta(
+            url=photo_url,
+            byte_len=len(jpeg),
+            label=f"旅拍: {cap[:16]}",
+            is_danger=False,
+        )
+
+        with self._lock:
+            hazard_active = self.active_hazard is not None
+        if hazard_active:
+            ui_frame = self.ui_frame
+        else:
+            ui_frame = self._emit_ui(
+                state=RobotState.IDLE,
+                emotion=Emotion.HAPPY.value,
+                subtitle_user=f"[{src}: {cap}]",
+                subtitle_ai="旅拍照片已保存，可在手机/电脑旅拍相册查看和导出！",
+                source_engine=f"travel_photo:{src}",
+            )
+
+        return {
+            "ok": True,
+            "photo": {
+                "filename": fname,
+                "url": photo_url,
+                "download_url": download_url,
+                "bytes": len(jpeg),
+                "size_kb": round(len(jpeg) / 1024, 1),
+                "mtime": now_ts,
+                "time_str": time.strftime("%m-%d %H:%M:%S", time.localtime(now_ts)),
+                "caption": cap,
+                "category": "travel",
+                "label": "旅拍留影",
+                "source": src,
+            },
+            "ui_state": ui_frame.to_dict(),
+        }
+
+    def list_saved_photos(self, limit: int = 60) -> List[Dict[str, Any]]:
+        """扫描旅拍与路障抓拍目录，返回除 latest_road.jpg 外的全部图片（按修改时间倒序）."""
+        snap_dir = self.journal.snapshot_dir
+        if not snap_dir.exists() or not snap_dir.is_dir():
+            return []
+        entries: List[tuple[float, Path, int]] = []
+        for p in snap_dir.iterdir():
+            if not p.is_file():
+                continue
+            name = p.name
+            if name == "latest_road.jpg":
+                continue
+            if p.suffix.lower() not in (".jpg", ".jpeg"):
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            entries.append((st.st_mtime, p, st.st_size))
+        entries.sort(key=lambda item: item[0], reverse=True)
+        lim = max(1, min(500, int(limit)))
+        photos: List[Dict[str, Any]] = []
+        for mtime, p, sz in entries[:lim]:
+            name = p.name
+            is_travel = name.startswith("travel_")
+            photos.append(
+                {
+                    "filename": name,
+                    "url": f"/api/v1/snapshots/{name}",
+                    "download_url": f"/api/v1/media/download/photo/{name}",
+                    "bytes": sz,
+                    "size_kb": round(sz / 1024, 1),
+                    "mtime": mtime,
+                    "time_str": time.strftime("%m-%d %H:%M:%S", time.localtime(mtime)),
+                    "category": "travel" if is_travel else "hazard",
+                    "label": "旅拍留影" if is_travel else "路障/巡检抓拍",
+                }
+            )
+        return photos
+
+    def build_media_export_zip(self) -> bytes:
+        """零压缩瞬时打包最多 40 张最新旅拍/路障照片与 6 段最新/锁定行车录像."""
+        buf = io.BytesIO()
+        photos = self.list_saved_photos(limit=40)
+        clips_raw = self.dashcam.get_state().get("clips", [])
+        clips_sorted = sorted(
+            clips_raw,
+            key=lambda c: (0 if c.get("locked") else 1, -float(c.get("started_at", 0.0))),
+        )[:6]
+
+        exported_photos = 0
+        exported_clips = 0
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+            for item in photos:
+                fname = item["filename"]
+                p = self.journal.snapshot_dir / fname
+                try:
+                    if p.exists() and p.is_file():
+                        zf.writestr(f"photos/{fname}", p.read_bytes())
+                        exported_photos += 1
+                except Exception as exc:
+                    logger.debug("ZIP 跳过照片 %s: %s", fname, exc)
+
+            for clip in clips_sorted:
+                cid = str(clip.get("id", "")).strip()
+                if not cid:
+                    continue
+                try:
+                    fp = self.dashcam.get_download_file(cid)
+                    if fp is not None and fp.exists() and fp.is_file():
+                        zf.writestr(f"dashcam/{fp.name}", fp.read_bytes())
+                        exported_clips += 1
+                except Exception as exc:
+                    logger.debug("ZIP 跳过行车录像 %s: %s", cid, exc)
+
+            readme_lines = [
+                "StarCone 星果车端媒体一键导出包",
+                f"导出时间: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}",
+                f"包含照片: {exported_photos} 张 (photos/)",
+                f"包含行车录像: {exported_clips} 段 (dashcam/)",
+                "",
+                "PineCam 车端真实存储路径:",
+                f"  旅拍/抓拍相册: {self.journal.snapshot_dir}",
+                f"  行车记录仪录像: {self.dashcam.save_dir}",
+                "",
+            ]
+            zf.writestr("README.txt", "\n".join(readme_lines).encode("utf-8"))
+
+        return buf.getvalue()
 
     def get_hazard_patrol_state(self) -> Dict[str, Any]:
         with self._lock:

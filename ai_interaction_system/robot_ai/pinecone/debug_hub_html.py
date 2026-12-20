@@ -250,6 +250,36 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
   button.ghost { background: transparent; border-color: var(--line); color: var(--text-2); }
   button.ghost:hover { color: var(--text); border-color: var(--line-strong); }
   button.sm { min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+  .btn-link {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    text-decoration: none; font-family: inherit; font-size: 13px; font-weight: 500;
+    color: var(--text); background: var(--panel-2); border: 1px solid var(--line-strong);
+    border-radius: 8px; padding: 8px 13px; min-height: 36px; cursor: pointer;
+    transition: background 0.14s, border-color 0.14s;
+  }
+  .btn-link:hover { background: var(--panel-hover); border-color: #485060; }
+  .btn-link.ok { background: rgba(34,197,94,0.14); color: #86efac; border-color: rgba(34,197,94,0.42); font-weight: 600; }
+  .btn-link.sm { min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+
+  /* 旅拍相册网格 */
+  .media-path-bar {
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 11px; line-height: 1.55; word-break: break-all;
+  }
+  .dbg-photo-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px;
+  }
+  .dbg-photo-card {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 9px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .dbg-photo-card a.thumb-wrap { display: block; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
+  .dbg-photo-card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.18s; }
+  .dbg-photo-card a.thumb-wrap:hover img { transform: scale(1.03); }
+  .dbg-photo-body { padding: 8px 9px; display: flex; flex-direction: column; gap: 6px; }
+  .dbg-photo-title { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dbg-photo-meta { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
 
   /* 分段控制器 */
   .seg {
@@ -478,10 +508,11 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
         <div class="logo-sq">SC</div>
         <span class="brand-word">STARCONE</span>
       </div>
-      <div class="row" style="gap:10px;">
+      <div class="row" style="gap:7px;">
         <span style="font-size:12px;color:var(--text-2);"><span class="dot" id="mobDot"></span><span id="mobWake">喊「团子」</span></span>
-        <a href="/app" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 9px;border-radius:6px;">车主页</a>
-        <a href="/tuanzi" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 9px;border-radius:6px;">大屏</a>
+        <a href="/app" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 8px;border-radius:6px;">车主页</a>
+        <a href="/tuanzi" style="font-size:12px;color:var(--text);text-decoration:none;border:1px solid var(--line-strong);padding:4px 8px;border-radius:6px;">大屏</a>
+        <button class="danger sm" style="min-height:26px;padding:3px 8px;font-size:11.5px;" onclick="exitToLauncher()">退出桌面</button>
       </div>
     </header>
 
@@ -493,6 +524,7 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
         <span class="tm-item"><span class="tm-k">状态</span><span class="tm-v" id="tmState">待机</span></span>
         <span class="tm-item"><span class="tm-k">负荷</span><span class="tm-v" id="tmLoad">平稳</span></span>
         <span class="tm-item"><span class="tm-k">音量</span><span class="tm-v mono" id="tmVol">80%</span></span>
+        <button class="danger sm" style="margin-left:4px;border-color:rgba(229,72,77,0.68);background:rgba(229,72,77,0.22);color:#ffd0d2;" onclick="exitToLauncher()">退出回开机桌面</button>
       </div>
     </header>
 
@@ -598,6 +630,7 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
                   <button class="sm" onclick="doPost('/api/v1/parking/engine_off',{trigger:'console',synthesize_audio:false},'熄火下车清单')">熄火下车清单</button>
                   <button class="sm" onclick="quickText('帮我写个待办：到公司后发项目报价')">云端写待办</button>
                   <button class="sm" onclick="quickText('快到家了帮我提前打开家里客厅空调')">车家开空调</button>
+                  <button class="sm ok" onclick="jumpToMediaGallery()">旅拍相册 &amp; 导出 →</button>
                   <button class="sm ghost" onclick="goView('muse')">配置云端 MCP →</button>
                 </div>
               </div>
@@ -1055,8 +1088,33 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               <img id="dashReplayImg" src="" alt="行车记录仪回放" style="width:100%;max-width:560px;aspect-ratio:4/3;object-fit:cover;border-radius:8px;background:#000;border:1px solid var(--line);" />
             </div>
 
+            <div class="media-path-bar" id="dashDirHint" style="padding:6px 10px;font-size:11px;">
+              录像保存目录：<span class="mono">/root/starcone/cache/dashcam/</span>（支持下方单段「导出 MP4」或「旅拍相册导出中心」一键打包 ZIP）
+            </div>
+
             <div id="dashClipsList" style="display:flex;flex-direction:column;gap:8px;">
               <div style="font-size:12.5px;color:var(--text-3);">暂无录像片段 —— 点击「开始循环录影」即可与 15fps 实时流同时录像，急刹/声振碰撞/路障预警自动永久锁定防覆盖。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 旅拍相册 & 行车录像导出中心 -->
+        <div class="section" id="dbgMediaSection">
+          <div class="sec-hd">
+            <span class="sec-title">旅拍相册 &amp; 行车录像导出中心（查看原图 · 单张下载 · 全量 ZIP 打包）</span>
+            <span class="sec-note mono" id="dbgMediaBadge">0 张照片 · 0 段录像</span>
+          </div>
+          <div class="sec-body">
+            <div class="media-path-bar" id="dbgStorageDirs">
+              照片存储目录：/root/starcone/cache/snapshots/ &nbsp;|&nbsp; 录像存储目录：/root/starcone/cache/dashcam/
+            </div>
+            <div class="row" style="flex-wrap:wrap;">
+              <button class="primary" id="dbgSnapPhotoBtn" onclick="takeTravelPhoto()">立刻拍一张旅拍</button>
+              <button onclick="loadDebugMediaGallery(true)">刷新相册</button>
+              <a class="btn-link ok" href="/api/v1/media/export_zip" download="starcone_media_export.zip">一键打包导出全部 (ZIP)</a>
+            </div>
+            <div class="dbg-photo-grid" id="dbgPhotoGrid">
+              <div style="font-size:12.5px;color:var(--text-3);grid-column:1/-1;">正在加载松果旅拍照片...</div>
             </div>
           </div>
         </div>
@@ -1230,9 +1288,18 @@ function goView(v) {
   document.querySelectorAll("#deskNav .nav-item, #mobNav button").forEach(b => b.classList.toggle("active", b.dataset.v === v));
   document.getElementById("pageTitle").textContent = VIEW_TITLES[v] || "控制台";
   if (liveStreamActive) attachLiveStreamToActiveView(v);
+  if (v === "vehicle") loadDebugMediaGallery(false);
   window.scrollTo({top: 0, behavior: "instant"});
 }
 window.switchMobTab = goView;
+
+function jumpToMediaGallery() {
+  goView("vehicle");
+  setTimeout(() => {
+    const el = document.getElementById("dbgMediaSection");
+    if (el) el.scrollIntoView({behavior: "smooth", block: "start"});
+  }, 60);
+}
 
 function toast(msg, isErr=false) {
   const el = document.getElementById("toast");
@@ -1606,8 +1673,75 @@ async function realCameraScanVeh() {
       document.getElementById("vehCamMeta").textContent = `实拍结果：${hr.label_zh} · 耗时 ${hr.latency_ms}ms · 引擎 ${hr.engine} — ${hr.detail}`;
     }
     loadCameraInfo();
+    loadDebugMediaGallery(false);
   } finally {
     if (b) { b.textContent = "拍照并识别路障"; b.disabled = false; }
+  }
+}
+
+function escDbgHtml(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+async function takeTravelPhoto() {
+  const btn = document.getElementById("dbgSnapPhotoBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "正在抓拍旅拍..."; }
+  try {
+    const res = await doPost("/api/v1/journal/photo", {note: "控制台旅拍留影"}, "旅拍照片");
+    if (res && res.ok && res.photo) {
+      toast(`旅拍成功：${res.photo.filename} (${res.photo.size_kb || 0}KB)`);
+      if (res.photo.url && !liveStreamActive) {
+        applyCameraImageToViews(res.photo.url, `旅拍 · ${res.photo.time_str || ""}`, lastSnapSeq + 1, res.photo.bytes || 0);
+      }
+      await loadDebugMediaGallery(false);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "立刻拍一张旅拍"; }
+  }
+}
+
+async function loadDebugMediaGallery(showNotice=false) {
+  try {
+    const data = await (await fetch("/api/v1/media/photos")).json();
+    if (!data || !data.ok) return;
+    const photos = data.photos || [];
+    const clips = data.dashcam_clips || [];
+    const dirs = data.storage_dirs || {};
+    const pDir = dirs.photos || "/root/starcone/cache/snapshots";
+    const dDir = dirs.dashcam || "/root/starcone/cache/dashcam";
+
+    const badge = document.getElementById("dbgMediaBadge");
+    if (badge) badge.textContent = `${photos.length} 张照片 · ${clips.length} 段录像`;
+    const sdEl = document.getElementById("dbgStorageDirs");
+    if (sdEl) sdEl.textContent = `照片存储目录：${pDir}/  |  录像存储目录：${dDir}/`;
+    const dhEl = document.getElementById("dashDirHint");
+    if (dhEl) dhEl.innerHTML = `录像保存目录：<span class="mono">${escDbgHtml(dDir)}/</span>（支持下方单段「导出 MP4」或「旅拍相册导出中心」一键打包 ZIP）`;
+
+    const grid = document.getElementById("dbgPhotoGrid");
+    if (grid) {
+      grid.innerHTML = photos.length ? photos.map(p => {
+        const kb = p.size_kb !== undefined ? p.size_kb : Math.round((p.bytes || 0) / 1024);
+        const cap = p.category || p.filename || "旅拍";
+        const dlUrl = p.download_url || (`/api/v1/media/download/photo/${encodeURIComponent(p.filename || "")}`);
+        return `
+          <div class="dbg-photo-card">
+            <a class="thumb-wrap" href="${escDbgHtml(p.url)}" target="_blank" title="点击新窗口查看原图">
+              <img src="${escDbgHtml(p.url)}" loading="lazy" alt="${escDbgHtml(cap)}" />
+            </a>
+            <div class="dbg-photo-body">
+              <div class="dbg-photo-title" title="${escDbgHtml(p.filename || cap)}">${escDbgHtml(cap)}</div>
+              <div class="dbg-photo-meta">${escDbgHtml(p.time_str || "--:--")} · ${kb}KB</div>
+              <div class="row" style="gap:6px;">
+                <a class="btn-link sm" style="flex:1;" href="${escDbgHtml(p.url)}" target="_blank">查看</a>
+                <a class="btn-link sm ok" style="flex:1;" href="${escDbgHtml(dlUrl)}" download="${escDbgHtml(p.filename || "photo.jpg")}">导出原图</a>
+              </div>
+            </div>
+          </div>`;
+      }).join("") : '<div style="font-size:12.5px;color:var(--text-3);grid-column:1/-1;">暂无旅拍照片 —— 点击上方「立刻拍一张旅拍」或使用「拍照并识别路障」自动保存至本机相册。</div>';
+    }
+    if (showNotice) toast(`相册已刷新：${photos.length} 张照片 · ${clips.length} 段录像`);
+  } catch (e) {
+    if (showNotice) toast("刷新相册失败", true);
   }
 }
 function fmtIntervalSec(sec) {
@@ -1759,7 +1893,7 @@ function renderDashcam(dc) {
       </div>
       <div class="row" style="flex-wrap:wrap;">
         <button class="sm primary" onclick="playDashClip('${c.id}','${c.time_str}',${c.duration_sec})">▶ 回放</button>
-        <a href="${c.download_url}" download style="display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border-radius:6px;font-size:12px;text-decoration:none;background:var(--panel-2);border:1px solid var(--line-strong);color:var(--text);">⬇ MP4</a>
+        <a href="${c.download_url || ('/api/v1/dashcam/download/' + encodeURIComponent(c.id))}" download class="btn-link sm ok">⬇ 导出 MP4</a>
         <button class="sm ${c.locked ? 'amber' : 'ghost'}" onclick="toggleClipLock('${c.id}')">${c.locked ? '解锁' : '锁定'}</button>
         <button class="sm danger" onclick="delDashClip('${c.id}')">删</button>
       </div>
@@ -2431,6 +2565,7 @@ async function toggleBrowserMicEmotion() {
 loadSettingsOnce();
 loadMcpHub();
 loadCameraInfo();
+loadDebugMediaGallery(false);
 refreshState();
 setInterval(refreshState, 750);
 </script>

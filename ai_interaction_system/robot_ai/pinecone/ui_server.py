@@ -329,12 +329,13 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
 <body>
   <div class="nav">
     <h1 style="font-size:19px;">车主设置 · 唤醒词 / 模型商 / 下车清单 / Muse & 导航</h1>
-    <div style="display:flex;gap:8px;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <a href="/debug" style="background:#0e4a4e;color:#9efffa;font-weight:600;">集成调试台</a>
       <a href="/tuanzi">四皮肤动态屏</a>
       <a href="/face">纯享副驾屏</a>
       <a href="/director">导演遥控台</a>
       <a href="/journal">出行手账</a>
+      <button style="background:#8F1D24;color:#FFF;border:1px solid #E64A4E;font-weight:600;padding:6px 12px;border-radius:10px;" onclick="exitToLauncher()">退出回松果开机桌面</button>
     </div>
   </div>
   <div class="toast" id="toast"></div>
@@ -1095,7 +1096,16 @@ JOURNAL_HTML = r"""<!DOCTYPE html>
   .stat .num { font-size: 26px; font-weight: 700; color: #4BE3FF; }
   .stat .lbl { font-size: 12px; color: #90ABC9; }
   .card { background: #121D33; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 15px; margin-bottom: 14px; }
-  button.primary { padding: 9px 16px; border-radius: 10px; border: 1px solid #35B2FF; background: #007FD8; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; }
+  button, .btn-a { padding: 8px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #1B2E4E; color: #EAF4FF; font-weight: 500; cursor: pointer; font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button.primary, .btn-a.primary { border-color: #35B2FF; background: #007FD8; color: #fff; font-weight: 600; }
+  button.ok, .btn-a.ok { border-color: #2BE595; background: #114A34; color: #A6FFD9; font-weight: 600; }
+  .path-box { font-family: ui-monospace, monospace; font-size: 11.5px; color: #9BB4D0; background: #09101E; border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; padding: 7px 10px; margin: 8px 0 10px; word-break: break-all; }
+  .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; margin-top: 10px; }
+  .photo-card { background: #0A1120; border: 1px solid rgba(255,255,255,0.12); border-radius: 11px; overflow: hidden; display: flex; flex-direction: column; }
+  .photo-card a.p-img { display: block; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
+  .photo-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo-card .p-info { padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; }
+  .dash-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: #0A1120; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 8px 11px; margin-top: 8px; }
   .event-item { border-bottom: 1px solid rgba(255,255,255,0.08); padding: 10px 0; display: flex; gap: 12px; align-items: flex-start; }
   .event-item:last-child { border-bottom: none; }
   .thumb { width: 96px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); }
@@ -1112,6 +1122,26 @@ JOURNAL_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="stats" id="statsGrid"></div>
+
+  <div class="card" style="border-color:rgba(43,229,149,0.32);">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <strong style="color:#8DD2FF;">旅拍相册 &amp; 行车录像一键导出</strong>
+      <span id="journalMediaCount" style="font-size:12px;color:#8BFFDC;font-family:ui-monospace,monospace;">0 张照片 · 0 段录像</span>
+    </div>
+    <div class="path-box" id="journalStoragePath">
+      照片存储路径：/root/starcone/cache/snapshots/ &nbsp;|&nbsp; 行车录像路径：/root/starcone/cache/dashcam/
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="primary" id="journalSnapBtn" onclick="takeJournalPhoto()">立刻拍一张旅拍</button>
+      <button onclick="loadJournalMedia(true)">刷新相册</button>
+      <a class="btn-a ok" href="/api/v1/media/export_zip" download="starcone_media_export.zip">一键打包导出全部 (ZIP)</a>
+    </div>
+    <div id="journalMediaMsg" style="font-size:12px;color:#7CFFBF;margin-top:6px;display:none;"></div>
+    <div class="media-grid" id="journalPhotoGrid">
+      <div style="color:#7E9AB8;font-size:13px;grid-column:1/-1;">正在加载旅拍相册...</div>
+    </div>
+    <div id="journalDashList" style="margin-top:10px;"></div>
+  </div>
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
       <strong style="color:#8DD2FF;">华硕 GX10 私有大脑 · 行程复盘摘要</strong>
@@ -1148,7 +1178,98 @@ async function genSummary() {
   const data = await (await fetch("/api/v1/journal/summarize", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json();
   if (data.journal) render(data.journal);
 }
-loadJournal(); setInterval(loadJournal, 2000);
+function escJHtml(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function showJournalMsg(txt) {
+  const el = document.getElementById("journalMediaMsg");
+  if (!el) return;
+  el.textContent = txt;
+  el.style.display = "block";
+  clearTimeout(window._jmt);
+  window._jmt = setTimeout(() => { el.style.display = "none"; }, 3000);
+}
+async function takeJournalPhoto() {
+  const btn = document.getElementById("journalSnapBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "正在抓拍旅拍..."; }
+  try {
+    const res = await (await fetch("/api/v1/journal/photo", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({note: "出行手账旅拍"})
+    })).json();
+    if (res && res.ok && res.photo) {
+      showJournalMsg(`已拍摄旅拍：${res.photo.filename} (${res.photo.size_kb || 0}KB)`);
+      await loadJournalMedia(false);
+      await loadJournal();
+    } else {
+      showJournalMsg((res && res.error) || "拍照失败，请检查松果镜头");
+    }
+  } catch (e) {
+    showJournalMsg("拍照请求失败");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "立刻拍一张旅拍"; }
+  }
+}
+async function loadJournalMedia(showNotice) {
+  try {
+    const data = await (await fetch("/api/v1/media/photos")).json();
+    if (!data || !data.ok) return;
+    const photos = data.photos || [];
+    const clips = data.dashcam_clips || [];
+    const dirs = data.storage_dirs || {};
+    const pDir = dirs.photos || "/root/starcone/cache/snapshots";
+    const dDir = dirs.dashcam || "/root/starcone/cache/dashcam";
+
+    const cntEl = document.getElementById("journalMediaCount");
+    if (cntEl) cntEl.textContent = `${photos.length} 张照片 · ${clips.length} 段录像`;
+    const spEl = document.getElementById("journalStoragePath");
+    if (spEl) spEl.textContent = `照片存储路径：${pDir}/  |  行车录像路径：${dDir}/`;
+
+    const grid = document.getElementById("journalPhotoGrid");
+    if (grid) {
+      grid.innerHTML = photos.length ? photos.map(p => {
+        const kb = p.size_kb !== undefined ? p.size_kb : Math.round((p.bytes || 0) / 1024);
+        const cap = p.category || p.filename || "旅拍";
+        const dl = p.download_url || (`/api/v1/media/download/photo/${encodeURIComponent(p.filename || "")}`);
+        return `
+          <div class="photo-card">
+            <a class="p-img" href="${escJHtml(p.url)}" target="_blank" title="点击查看大图">
+              <img src="${escJHtml(p.url)}" loading="lazy" alt="${escJHtml(cap)}" />
+            </a>
+            <div class="p-info">
+              <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escJHtml(cap)}</div>
+              <div style="font-size:11px;color:#8CA6C5;font-family:ui-monospace,monospace;">${escJHtml(p.time_str || "--:--")} · ${kb}KB</div>
+              <a class="btn-a ok" style="padding:5px 9px;font-size:12px;justify-content:center;" href="${escJHtml(dl)}" download="${escJHtml(p.filename || "photo.jpg")}">下载原图</a>
+            </div>
+          </div>`;
+      }).join("") : "<div style='color:#7E9AB8;font-size:13px;grid-column:1/-1;'>暂无旅拍照片，点击上方「立刻拍一张旅拍」即可留影。</div>";
+    }
+
+    const dcEl = document.getElementById("journalDashList");
+    if (dcEl) {
+      dcEl.innerHTML = clips.length ? (`<div style="font-size:12.5px;color:#8DD2FF;font-weight:600;margin-top:6px;">行车记录仪录像 (${clips.length} 段)</div>` + clips.map(c => {
+        const dl = c.download_url || (`/api/v1/dashcam/download/${encodeURIComponent(c.id || "")}`);
+        const play = `/api/v1/dashcam/play/${encodeURIComponent(c.id || "")}`;
+        const mb = c.size_bytes ? (c.size_bytes / 1024 / 1024).toFixed(2) + "MB" : "";
+        return `
+          <div class="dash-row">
+            <div>
+              <div style="font-size:13px;font-weight:600;">${c.locked ? "🔒 " : ""}${escJHtml(c.time_str || c.id)}</div>
+              <div style="font-size:11.5px;color:#8CA6C5;font-family:ui-monospace,monospace;">${c.duration_sec || 0}s ${mb ? "· " + mb : ""}</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <a class="btn-a" style="padding:5px 10px;font-size:12px;" href="${escJHtml(play)}" target="_blank">▶ 回放</a>
+              <a class="btn-a ok" style="padding:5px 10px;font-size:12px;" href="${escJHtml(dl)}" download>⬇ 导出 MP4</a>
+            </div>
+          </div>`;
+      }).join("")) : "";
+    }
+    if (showNotice) showJournalMsg(`已刷新：${photos.length} 张照片 · ${clips.length} 段录像`);
+  } catch (e) {}
+}
+loadJournal();
+loadJournalMedia(false);
+setInterval(loadJournal, 2000);
 </script>
 </body>
 </html>
@@ -1197,13 +1318,20 @@ class PineconeUIServer:
                     headers={"Content-Type": "application/json"} if method == "POST" else {},
                     method=method,
                 )
+                timeout_sec = 60.0 if ("export_zip" in target_path or "/download/" in target_path) else 16.0
                 try:
-                    with urlopen_smart(req, timeout=16.0) as r:
+                    with urlopen_smart(req, timeout=timeout_sec) as r:
                         raw = r.read()
                         ctype = r.headers.get("Content-Type", "application/json; charset=utf-8")
                         self.send_response(r.status)
                         self.send_header("Content-Type", ctype)
                         self.send_header("Content-Length", str(len(raw)))
+                        cd = r.headers.get("Content-Disposition")
+                        if cd:
+                            self.send_header("Content-Disposition", cd)
+                        cc = r.headers.get("Cache-Control")
+                        if cc:
+                            self.send_header("Cache-Control", cc)
                         self.end_headers()
                         self.wfile.write(raw)
                 except urllib.error.HTTPError as he:

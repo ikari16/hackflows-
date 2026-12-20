@@ -53,11 +53,38 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     display: grid; place-items: center; font-weight: 800; font-size: 11px; letter-spacing: -0.02em;
   }
   .brand-name { font-weight: 700; font-size: 15px; letter-spacing: 0.02em; }
-  .top-links { display: flex; gap: 8px; }
+  .top-links { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .pill-link {
     font-size: 12px; color: var(--text-2); text-decoration: none;
-    border: 1px solid var(--line-hi); border-radius: 8px; padding: 5px 10px;
-    background: var(--panel);
+    border: 1px solid var(--line-hi); border-radius: 8px; padding: 5px 9px;
+    background: var(--panel); white-space: nowrap;
+  }
+  .pill-exit {
+    min-height: auto; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    background: rgba(229,72,77,0.22); border: 1px solid rgba(229,72,77,0.68); color: #FFD0D2;
+    white-space: nowrap;
+  }
+  .pill-exit:active { opacity: 0.78; }
+
+  /* 旅拍相册 & 导出网格 */
+  .storage-path {
+    font-family: var(--mono); font-size: 11px; color: var(--text-3);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 10px; word-break: break-all; line-height: 1.5;
+  }
+  .photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .photo-tile {
+    background: var(--bg); border: 1px solid var(--line-hi); border-radius: 10px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .photo-tile a.thumb-a { display: block; aspect-ratio: 4 / 3; background: #000; overflow: hidden; }
+  .photo-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo-meta { padding: 7px 8px; display: flex; flex-direction: column; gap: 5px; }
+  .photo-cap { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .photo-sub { font-size: 10.5px; color: var(--text-3); font-family: var(--mono); }
+  .dash-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
   }
 
   .card {
@@ -213,6 +240,7 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     <div class="top-links">
       <a class="pill-link" href="/debug">专业控制台</a>
       <a class="pill-link" href="/tuanzi">大屏</a>
+      <button class="pill-exit" onclick="exitToLauncher()">退出桌面</button>
     </div>
   </header>
 
@@ -402,6 +430,26 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
+  <!-- 5.5 旅拍相册 & 行车录像 · 查看与导出 -->
+  <section class="card" id="appMediaCard">
+    <div class="hd">
+      <span class="title">旅拍相册 &amp; 行车录像 · 查看与导出</span>
+      <span class="sub mono" id="appMediaCount">0 张照片 · 0 段录像</span>
+    </div>
+    <div class="storage-path" id="appStoragePath">
+      照片: /root/starcone/cache/snapshots/<br/>录像: /root/starcone/cache/dashcam/
+    </div>
+    <div class="g2">
+      <button class="primary" id="appSnapPhotoBtn" onclick="takeTravelPhoto()">立刻拍一张旅拍</button>
+      <button onclick="loadMediaGallery(true)">刷新相册</button>
+    </div>
+    <a class="btn-a ok" href="/api/v1/media/export_zip" download="starcone_media_export.zip">一键打包导出全部 (ZIP)</a>
+    <div class="photo-grid" id="appPhotoGrid">
+      <div class="sub" style="grid-column:1/-1;text-align:center;padding:10px 0;">正在加载松果旅拍照片...</div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:7px;" id="appDashClips"></div>
+  </section>
+
   <!-- 6. 音量与下车防遗忘清单 -->
   <section class="card">
     <div class="hd">
@@ -542,9 +590,101 @@ function toggleAppLive() {
 
 function toggleAppDash() {
   if (curAppDashOn) {
-    postApi("/api/v1/dashcam/stop", {}, "行车记录仪已停止并保存录像");
+    postApi("/api/v1/dashcam/stop", {}, "行车记录仪已停止并保存录像").then(() => {
+      setTimeout(() => loadMediaGallery(false), 600);
+    });
   } else {
     postApi("/api/v1/dashcam/start", {segment_sec: 30, fps: 12}, "行车记录仪循环录影已开启");
+  }
+}
+
+function escAppHtml(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+async function takeTravelPhoto() {
+  const btn = document.getElementById("appSnapPhotoBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "旅拍抓拍中..."; }
+  try {
+    const res = await fetch("/api/v1/journal/photo", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({note: "车主手机一键旅拍"})
+    });
+    const data = await res.json();
+    if (data && data.ok && data.photo) {
+      toast(`旅拍成功：${data.photo.filename} (${data.photo.size_kb || 0}KB)`);
+      if (data.photo.url && !appLiveOn) {
+        showCamImage(data.photo.url + "?t=" + Date.now(), "旅拍留影");
+      }
+      await loadMediaGallery(false);
+    } else {
+      toast((data && data.error) || "旅拍失败，请检查松果镜头");
+    }
+  } catch (e) {
+    toast("旅拍请求失败");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "立刻拍一张旅拍"; }
+  }
+}
+
+async function loadMediaGallery(showNotice) {
+  try {
+    const data = await (await fetch("/api/v1/media/photos")).json();
+    if (!data || !data.ok) return;
+    const photos = data.photos || [];
+    const clips = data.dashcam_clips || [];
+    const dirs = data.storage_dirs || {};
+    const pDir = dirs.photos || "/root/starcone/cache/snapshots";
+    const dDir = dirs.dashcam || "/root/starcone/cache/dashcam";
+
+    const cntEl = document.getElementById("appMediaCount");
+    if (cntEl) cntEl.textContent = `${photos.length} 张照片 · ${clips.length} 段录像`;
+    const spEl = document.getElementById("appStoragePath");
+    if (spEl) spEl.innerHTML = `照片: ${escAppHtml(pDir)}/<br/>录像: ${escAppHtml(dDir)}/`;
+
+    const grid = document.getElementById("appPhotoGrid");
+    if (grid) {
+      grid.innerHTML = photos.length ? photos.map(p => {
+        const kb = p.size_kb !== undefined ? p.size_kb : Math.round((p.bytes || 0) / 1024);
+        const cap = p.category || p.filename || "旅拍";
+        const dlUrl = p.download_url || (`/api/v1/media/download/photo/${encodeURIComponent(p.filename || "")}`);
+        return `
+          <div class="photo-tile">
+            <a class="thumb-a" href="${escAppHtml(p.url)}" target="_blank" title="点击查看大图">
+              <img src="${escAppHtml(p.url)}" loading="lazy" alt="${escAppHtml(cap)}" />
+            </a>
+            <div class="photo-meta">
+              <div class="photo-cap">${escAppHtml(cap)}</div>
+              <div class="photo-sub">${escAppHtml(p.time_str || "--:--")} · ${kb}KB</div>
+              <a class="btn-a sm" style="min-height:30px;padding:0 8px;font-size:11.5px;width:100%;" href="${escAppHtml(dlUrl)}" download="${escAppHtml(p.filename || "photo.jpg")}">保存原图</a>
+            </div>
+          </div>`;
+      }).join("") : '<div class="sub" style="grid-column:1/-1;text-align:center;padding:10px 0;">暂无旅拍照片，点击上方「立刻拍一张旅拍」即可留影</div>';
+    }
+
+    const dcEl = document.getElementById("appDashClips");
+    if (dcEl) {
+      dcEl.innerHTML = clips.length ? (`<div class="sub" style="margin-top:2px;">行车录像片段 (${clips.length} 段)</div>` + clips.map(c => {
+        const dl = c.download_url || (`/api/v1/dashcam/download/${encodeURIComponent(c.id || "")}`);
+        const play = `/api/v1/dashcam/play/${encodeURIComponent(c.id || "")}`;
+        const mb = c.size_bytes ? (c.size_bytes / 1024 / 1024).toFixed(2) + "MB" : "";
+        return `
+          <div class="dash-item">
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:12.5px;font-weight:600;color:var(--text);">${c.locked ? "🔒 " : ""}${escAppHtml(c.time_str || c.id)}</div>
+              <div class="sub mono" style="font-size:11px;">${c.duration_sec || 0}s ${mb ? "· " + mb : ""}</div>
+            </div>
+            <div class="row" style="gap:6px;">
+              <a class="btn-a sm" style="min-height:30px;padding:0 9px;font-size:11.5px;" href="${escAppHtml(play)}" target="_blank">回放</a>
+              <a class="btn-a sm ok" style="min-height:30px;padding:0 9px;font-size:11.5px;" href="${escAppHtml(dl)}" download>导出 MP4</a>
+            </div>
+          </div>`;
+      }).join("")) : "";
+    }
+    if (showNotice) toast(`相册已刷新：${photos.length} 张照片 · ${clips.length} 段录像`);
+  } catch (e) {
+    if (showNotice) toast("刷新相册失败");
   }
 }
 
@@ -1051,6 +1191,7 @@ async function toggleAppPhoneMicEmotion() {
 }
 
 loadInitMeta();
+loadMediaGallery(false);
 refresh();
 setInterval(refresh, 800);
 </script>

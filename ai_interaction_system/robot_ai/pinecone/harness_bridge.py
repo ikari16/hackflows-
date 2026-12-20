@@ -35,12 +35,13 @@ O5_COPILOT_TASK_PROMPT = (
     "7) 问导航时间、查加油站服务区或车辆平稳度状态时，调用 check_vehicle_and_nav。"
     "8) 非常重要：每当车主说换皮肤（团子/灭霸/奶蛙/塔菲）、开始敲木鱼、再敲一下木鱼、功德加一、拍肚皮、打响指、退出木鱼或喊好困提神时，"
     "必须先调用 switch_skin_or_fun_mode 工具刷新硬件屏幕表情与计数（即使刚才已经调用过，再说敲木鱼也要再次调用），绝不可只口头回答不调工具！"
-    "9) 委派后台多步任务时，请把完整目的地、人物和需求一次说清楚。"
+    "9) 车主说帮我拍张照、旅拍、拍一下前面风景/灯光/画面时，必须立刻调用 take_travel_photo 工具真实拍照并保存进旅拍相册，绝不可只口头说拍好了不调工具！"
+    "10) 委派后台多步任务时，请把完整目的地、人物和需求一次说清楚。"
 )
 
 
 def build_o5_custom_http_tools(base_url: str = "http://127.0.0.1:8080") -> List[Dict[str, Any]]:
-    """生成符合 O5 Harness tools.custom.http 规范的 7 个车载核心工具声明."""
+    """生成符合 O5 Harness tools.custom.http 规范的 9 个车载核心工具声明."""
     prefix = base_url.rstrip("/") + "/api/v1/harness/tool"
     return [
         {
@@ -202,6 +203,21 @@ def build_o5_custom_http_tools(base_url: str = "http://127.0.0.1:8080") -> List[
             "timeoutSeconds": 5,
             "maxResultChars": 240,
         },
+        {
+            "name": "take_travel_photo",
+            "description": "使用松果后置摄像头真实拍摄一张高清旅拍照片并保存进车端旅拍相册，车主说帮我拍张照、旅拍、拍一下前面风景/灯光/画面时必须调用。",
+            "url": f"{prefix}/take_travel_photo",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "caption": {"type": "string", "description": "拍摄主题或备注（可选）"},
+                },
+            },
+            "foreground": True,
+            "background": False,
+            "timeoutSeconds": 6,
+            "maxResultChars": 240,
+        },
     ]
 
 
@@ -347,6 +363,20 @@ def handle_o5_tool_call(
                 "moku_count": orch.moku_count,
             }
         return {"ok": False, "spoken_reply": "请说明要切换哪套皮肤，或者要敲木鱼/退出木鱼/防困提醒哦。"}
+
+    if tool_name == "take_travel_photo":
+        caption = str(args.get("caption", "")).strip()
+        res = orch.capture_travel_photo(caption=caption, source="o5_voice")
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "spoken_reply": "后置摄像头暂时没响应，请稍后再让我拍一次。",
+            }
+        return {
+            "ok": True,
+            "spoken_reply": "拍好啦！已保存到旅拍相册，在手机或电脑页面就能直接查看和导出。",
+            "photo": res.get("photo"),
+        }
 
     return {"ok": False, "spoken_reply": f"未识别的工具 {tool_name}"}
 

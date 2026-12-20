@@ -314,6 +314,63 @@ class GX10BrainServer:
                 if path == "/api/v1/harness/tools":
                     self._send_json({"ok": True, "http": build_o5_custom_http_tools()})
                     return
+                if path == "/api/v1/media/photos":
+                    try:
+                        lim = int(query.get("limit", ["60"])[0])
+                    except (TypeError, ValueError):
+                        lim = 60
+                    photos = orch.list_saved_photos(limit=lim)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "photos": photos,
+                            "count": len(photos),
+                            "storage_dirs": {
+                                "photos": str(orch.journal.snapshot_dir),
+                                "dashcam": str(orch.dashcam.save_dir),
+                            },
+                            "dashcam_clips": orch.dashcam.get_state().get("clips", []),
+                        }
+                    )
+                    return
+                if path.startswith("/api/v1/media/download/photo/"):
+                    raw_name = urllib.parse.unquote(path.split("/api/v1/media/download/photo/", 1)[1])
+                    if (
+                        not raw_name
+                        or "/" in raw_name
+                        or "\\" in raw_name
+                        or ".." in raw_name
+                        or Path(raw_name).name != raw_name
+                    ):
+                        self._send_json({"ok": False, "error": "invalid_filename"}, HTTPStatus.BAD_REQUEST)
+                        return
+                    snap_path = orch.journal.get_snapshot_path(raw_name)
+                    if snap_path is not None and snap_path.resolve().parent == orch.journal.snapshot_dir.resolve():
+                        raw = snap_path.read_bytes()
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "image/jpeg")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.send_header("Content-Disposition", f'attachment; filename="{snap_path.name}"')
+                        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.end_headers()
+                        self.wfile.write(raw)
+                        return
+                    self._send_json({"ok": False, "error": "photo_not_found"}, HTTPStatus.NOT_FOUND)
+                    return
+                if path == "/api/v1/media/export_zip":
+                    zip_raw = orch.build_media_export_zip()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(len(zip_raw)))
+                    self.send_header(
+                        "Content-Disposition", 'attachment; filename="starcone_media_export.zip"'
+                    )
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(zip_raw)
+                    return
                 if path == "/api/v1/journal":
                     self._send_json(orch.journal.get_payload())
                     return
@@ -754,6 +811,15 @@ class GX10BrainServer:
                 if path == "/api/v1/settings/test":
                     pid = str(body.get("provider_id", orch.llm_engine.active_provider))
                     self._send_json(orch.test_provider(pid))
+                    return
+
+                if path == "/api/v1/journal/photo":
+                    self._send_json(
+                        orch.capture_travel_photo(
+                            caption=str(body.get("caption", "")),
+                            source=str(body.get("source", "web")),
+                        )
+                    )
                     return
 
                 if path == "/api/v1/journal/summarize":

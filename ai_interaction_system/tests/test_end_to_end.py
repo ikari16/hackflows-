@@ -283,9 +283,9 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         self.assertEqual(p_cfg["vision_model"], "MiniCPM-V-4.7-35B-A3B")
 
     def test_o5_harness_custom_http_tools_and_dynamic_proxy(self) -> None:
-        """验证松果 CAM O5 Harness 8 个自定义 HTTP 工具、四皮肤切换、木鱼/防困、障碍优先级保护及 /tuanzi 实时同步页."""
+        """验证松果 CAM O5 Harness 9 个自定义 HTTP 工具、四皮肤切换、木鱼/防困、障碍优先级保护及 /tuanzi 实时同步页."""
         tools_meta = self._ui_get_json("/api/v1/harness/tools")
-        self.assertEqual(len(tools_meta["http"]), 8)
+        self.assertEqual(len(tools_meta["http"]), 9)
 
         # 1. 前台 MiniCPM-o 5 看到滑坡立刻触发 report_distant_hazard -> OBSTACLE 最高优先级锁定
         hz_tool = self._ui_post_json(
@@ -852,7 +852,7 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         )
         self.assertNotIn("displayFeederPath", headless_cfg.get("device", {}))
         self.assertEqual(headless_cfg["foreground"]["omniMode"], "audio")
-        self.assertEqual(len(headless_cfg["tools"]["custom"]["http"]), 8)
+        self.assertEqual(len(headless_cfg["tools"]["custom"]["http"]), 9)
 
     def test_voice_emotion_sensing_and_exit_to_launcher(self) -> None:
         """验证 7 类声音情绪感知 API、配置持久化、表情联动/路障优先级保护、WAV 分析及模拟返回原厂桌面."""
@@ -1035,6 +1035,85 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         exit_res = self._ui_post_json("/api/v1/system/exit_to_launcher", {})
         self.assertTrue(exit_res["ok"])
         self.assertTrue(exit_res["simulated"])
+
+    def test_travel_photo_media_listing_and_zip_export(self) -> None:
+        """验证语音/网页真实旅拍抓拍、统一媒体相册列表、单图下载与一键 ZIP 打包导出闭环."""
+        import io
+        import time as _t
+        import zipfile
+
+        # 先生成一帧 latest_road.jpg 以验证媒体列表会正确排除它
+        with urlopen_smart(f"http://127.0.0.1:{self.ui_port}/api/v1/camera/preview", timeout=5.0) as r:
+            self.assertEqual(r.read()[:2], b"\xff\xd8")
+
+        # 1. POST /api/v1/journal/photo（Web 端主动旅拍）
+        p1 = self._ui_post_json(
+            "/api/v1/journal/photo",
+            {"caption": "西湖晚霞旅拍", "source": "web"},
+        )
+        self.assertTrue(p1["ok"])
+        photo1 = p1["photo"]
+        self.assertTrue(photo1["filename"].startswith("travel_"))
+        self.assertTrue(photo1["filename"].endswith(".jpg"))
+        self.assertEqual(photo1["category"], "travel")
+        self.assertGreater(photo1["bytes"], 0)
+        self.assertEqual(photo1["url"], f"/api/v1/snapshots/{photo1['filename']}")
+        self.assertEqual(photo1["download_url"], f"/api/v1/media/download/photo/{photo1['filename']}")
+        self.assertIn("旅拍照片已保存", p1["ui_state"]["subtitle_ai"])
+
+        # 2. O5 语音工具 take_travel_photo（真实拍照入库）
+        _t.sleep(0.05)
+        p2 = self._ui_post_json(
+            "/api/v1/harness/tool/take_travel_photo",
+            {"caption": "语音拍前方霓虹夜景"},
+        )
+        self.assertTrue(p2["ok"])
+        self.assertIn("旅拍相册", p2["spoken_reply"])
+        photo2 = p2["photo"]
+        self.assertTrue(photo2["filename"].startswith("travel_"))
+        self.assertNotEqual(photo2["filename"], photo1["filename"])
+
+        # 3. GET /api/v1/media/photos 列出全部照片与存储路径（排除 latest_road.jpg）
+        media = self._ui_get_json("/api/v1/media/photos")
+        self.assertTrue(media["ok"])
+        self.assertGreaterEqual(media["count"], 2)
+        fnames = [x["filename"] for x in media["photos"]]
+        self.assertIn(photo1["filename"], fnames)
+        self.assertIn(photo2["filename"], fnames)
+        self.assertNotIn("latest_road.jpg", fnames)
+        self.assertIn("photos", media["storage_dirs"])
+        self.assertIn("dashcam", media["storage_dirs"])
+        self.assertIsInstance(media["dashcam_clips"], list)
+
+        # 4. GET /api/v1/media/download/photo/<fname> 单张原图下载（校验 attachment 头 + JPEG 数据）
+        with urlopen_smart(
+            f"http://127.0.0.1:{self.brain_port}/api/v1/media/download/photo/{photo2['filename']}",
+            timeout=5.0,
+        ) as r:
+            cd = r.headers.get("Content-Disposition", "")
+            self.assertIn("attachment", cd)
+            self.assertIn(photo2["filename"], cd)
+            jpg_dl = r.read()
+            self.assertEqual(jpg_dl[:2], b"\xff\xd8")
+
+        # 5. GET /api/v1/media/export_zip 一键打包导出（校验 PK\x03\x04 ZIP 头 + 有效压缩包内容）
+        with urlopen_smart(
+            f"http://127.0.0.1:{self.brain_port}/api/v1/media/export_zip",
+            timeout=8.0,
+        ) as r:
+            cd_zip = r.headers.get("Content-Disposition", "")
+            self.assertIn("attachment", cd_zip)
+            self.assertIn("starcone_media_export.zip", cd_zip)
+            zip_bytes = r.read()
+            self.assertEqual(zip_bytes[:4], b"PK\x03\x04")
+            with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                names = zf.namelist()
+                self.assertIn("README.txt", names)
+                self.assertIn(f"photos/{photo1['filename']}", names)
+                self.assertIn(f"photos/{photo2['filename']}", names)
+                self.assertNotIn("photos/latest_road.jpg", names)
+                readme_txt = zf.read("README.txt").decode("utf-8")
+                self.assertIn("StarCone", readme_txt)
 
 
 if __name__ == "__main__":
