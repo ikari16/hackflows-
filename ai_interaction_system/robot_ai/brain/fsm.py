@@ -428,6 +428,11 @@ class InteractionOrchestrator:
                     name="HazardPatrolTick",
                     daemon=True,
                 ).start()
+            else:
+                try:
+                    self.hazard_detector.maybe_unload_idle(patrol_enabled=bool(self.patrol_enabled))
+                except Exception:
+                    pass
 
             due_timers: List[Dict[str, Any]] = []
             with self._lock:

@@ -1116,5 +1116,37 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
                 self.assertIn("StarCone", readme_txt)
 
 
+class TestLowMemoryGuards(unittest.TestCase):
+    def test_voice_emotion_session_is_lazy(self) -> None:
+        from robot_ai.brain.voice_emotion import VoiceEmotionDetector
+
+        det = VoiceEmotionDetector()
+        self.assertIsNone(det._ort_sess)  # 初始化不创建 onnxruntime 会话
+        self.assertIn(det.edge_ready, (True, False))
+        det.maybe_unload_idle()  # 无会话时安全 no-op
+
+    def test_journal_prune_keeps_latest_and_caps(self) -> None:
+        import os
+        from robot_ai.brain.journal import TripJournal
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for i in range(80):
+                p = d / f"{1000 + i}_road_{i:04d}.jpg"
+                p.write_bytes(b"\xff\xd8x")
+                os.utime(p, (1000 + i, 1000 + i))
+            for i in range(10):
+                p = d / f"travel_2026_{i}.jpg"
+                p.write_bytes(b"\xff\xd8x")
+                os.utime(p, (5000 + i, 5000 + i))
+            (d / "latest_road.jpg").write_bytes(b"\xff\xd8x")
+            j = TripJournal(snapshot_dir=d)
+            j.save_snapshot_bytes(b"\xff\xd8y", tag="road")
+            jpgs = [p for p in d.glob("*.jpg") if p.name != "latest_road.jpg"]
+            self.assertTrue((d / "latest_road.jpg").exists())
+            self.assertLessEqual(len(jpgs), 60)
+            self.assertEqual(len([p for p in jpgs if p.name.startswith("travel_")]), 10)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

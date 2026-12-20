@@ -33,7 +33,44 @@ class TripJournal:
         fname = f"{int(time.time())}_{tag}_{uuid.uuid4().hex[:6]}.jpg"
         (self.snapshot_dir / fname).write_bytes(jpeg_bytes)
         (self.snapshot_dir / "latest_road.jpg").write_bytes(jpeg_bytes)
+        self.prune_snapshots()
         return fname
+
+    MAX_SNAPSHOTS = 60
+    MAX_TOTAL_WITH_TRAVEL = 120
+
+    def prune_snapshots(self) -> int:
+        """最多保留 60 张最新抓拍：先删最旧的非 travel_ 照片；总数超过 120 时再删最旧的 travel_；永不删 latest_road.jpg."""
+        removed = 0
+        try:
+            files = [
+                p for p in self.snapshot_dir.glob("*.jpg")
+                if p.is_file() and p.name != "latest_road.jpg"
+            ]
+            if len(files) <= self.MAX_SNAPSHOTS:
+                return 0
+
+            def _mt(p: Path) -> float:
+                try:
+                    return p.stat().st_mtime
+                except OSError:
+                    return 0.0
+
+            files.sort(key=_mt)
+            normal = [p for p in files if not p.name.startswith("travel_")]
+            travel = [p for p in files if p.name.startswith("travel_")]
+            total = len(files)
+            while total > self.MAX_SNAPSHOTS and normal:
+                normal.pop(0).unlink(missing_ok=True)
+                total -= 1
+                removed += 1
+            while total > self.MAX_TOTAL_WITH_TRAVEL and travel:
+                travel.pop(0).unlink(missing_ok=True)
+                total -= 1
+                removed += 1
+        except Exception:
+            pass
+        return removed
 
     def save_latest_preview(self, jpeg_bytes: bytes) -> str:
         """覆写最新实时前视预览帧（不累积历史文件，防止板端闪存膨胀）."""

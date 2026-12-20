@@ -8,8 +8,11 @@
 
 from __future__ import annotations
 
+import gc
+import importlib.util
 import json
 import logging
+import threading
 import shutil
 import subprocess
 import tempfile
@@ -61,6 +64,11 @@ class VoiceEmotionDetector:
         self.timeout_sec = timeout_sec
 
         self._ort_sess = None
+        self._ort_lock = threading.Lock()
+        self._unload_timer: Optional[threading.Timer] = None
+        self._ort_last_used = 0.0
+        self._ort_idle_unload_sec = 90.0
+        self._ort_available = False
         self._ort_in_name = "mel_3ch"
         self.meta: Dict[str, Any] = {}
         self._latency_samples_ms: list[float] = []
@@ -80,26 +88,71 @@ class VoiceEmotionDetector:
             logger.info("Edge ONNX not found at %s (will rely on GX10 if configured)", self.edge_model_path)
             return
         try:
-            import onnxruntime as ort
+            self._ort_available = importlib.util.find_spec("onnxruntime") is not None
+        except Exception:
+            self._ort_available = False
+        # 懒加载：此处不创建 InferenceSession，首次推理才加载，空闲 90s 后释放（省 RAM）。
 
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = 2
-            opts.inter_op_num_threads = 1
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self._ort_sess = ort.InferenceSession(
-                str(self.edge_model_path),
-                sess_options=opts,
-                providers=["CPUExecutionProvider"],
-            )
-            self._ort_in_name = self._ort_sess.get_inputs()[0].name
-            logger.info("Loaded offline voice emotion ONNX: %s", self.edge_model_path)
-        except Exception as e:
-            logger.warning("Failed to load ONNXRuntime session: %s", e)
+    def _ensure_session(self) -> bool:
+        with self._ort_lock:
+            if self._ort_sess is not None:
+                self._ort_last_used = time.monotonic()
+                return True
+            if not self._ort_available:
+                return False
+            try:
+                import onnxruntime as ort
+
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 1
+                opts.inter_op_num_threads = 1
+                opts.enable_cpu_mem_arena = False
+                opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                self._ort_sess = ort.InferenceSession(
+                    str(self.edge_model_path),
+                    sess_options=opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                self._ort_in_name = self._ort_sess.get_inputs()[0].name
+                self._ort_last_used = time.monotonic()
+                logger.info("Loaded offline voice emotion ONNX (lazy): %s", self.edge_model_path)
+                return True
+            except Exception as e:
+                logger.warning("Failed to load ONNXRuntime session: %s", e)
+                self._ort_sess = None
+                self._ort_available = False
+                return False
+
+    def _schedule_unload(self) -> None:
+        with self._ort_lock:
+            t = self._unload_timer
+            if t is not None and t.is_alive():
+                return
+            t = threading.Timer(self._ort_idle_unload_sec + 1.0, self._unload_tick)
+            t.daemon = True
+            self._unload_timer = t
+            t.start()
+
+    def _unload_tick(self) -> None:
+        if not self.maybe_unload_idle() and self._ort_sess is not None:
+            self._schedule_unload()
+
+    def maybe_unload_idle(self) -> bool:
+        """空闲超过 90s 释放 ONNX 会话（下次调用自动重载）."""
+        with self._ort_lock:
+            if self._ort_sess is None:
+                return False
+            if time.monotonic() - self._ort_last_used < self._ort_idle_unload_sec:
+                return False
             self._ort_sess = None
+        gc.collect()
+        logger.info("Voice emotion ONNX session released after idle")
+        return True
 
     @property
     def edge_ready(self) -> bool:
-        return (self._ort_sess is not None) and (np is not None)
+        # 模型文件 + onnxruntime + numpy 可用即视为就绪（会话可尚未创建）
+        return (np is not None) and (self._ort_sess is not None or self._ort_available)
 
     def get_model_meta(self) -> Dict[str, Any]:
         metrics = self.meta.get("edge_metrics") if isinstance(self.meta, dict) else None
@@ -129,11 +182,16 @@ class VoiceEmotionDetector:
     def predict_waveform_edge(self, wav: Any, sr: int = SAMPLE_RATE) -> Dict[str, Any]:
         if not self.edge_ready:
             raise RuntimeError("edge_onnx_unavailable_on_host")
+        if not self._ensure_session():
+            raise RuntimeError("edge_onnx_unavailable_on_host")
         t0 = time.perf_counter()
         wav_3s = prepare_waveform_3s(wav, sr, random_crop=False)
         stats = compute_audio_stats(wav_3s)
         mel = extract_logmel_3ch(wav_3s)[None, ...]  # (1, 3, 64, 126)
-        logits = self._ort_sess.run(None, {self._ort_in_name: mel})[0][0]
+        sess = self._ort_sess
+        if sess is None:
+            raise RuntimeError("edge_onnx_unavailable_on_host")
+        logits = sess.run(None, {self._ort_in_name: mel})[0][0]
         logits = logits - float(np.max(logits))
         exp = np.exp(logits)
         p_arr = exp / float(np.sum(exp))
@@ -149,6 +207,8 @@ class VoiceEmotionDetector:
             latency_ms=latency_ms,
         )
         res["audio_stats"] = stats
+        self._ort_last_used = time.monotonic()
+        self._schedule_unload()
         return res
 
     def predict_wav_bytes_gx10(self, wav_bytes: bytes, remote_engine: str = "gx10") -> Dict[str, Any]:

@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 RUN_SCRIPT = Path("/root/starcone/scripts/run_tuanzi_on_board.sh")
@@ -55,6 +56,14 @@ def _touch_lock() -> None:
         LOCK_FILE.write_text(f"{os.getpid()} {time.time():.3f}\n", encoding="utf-8")
     except Exception:
         pass
+
+
+def _car_node_healthy() -> bool:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=0.6) as r:
+            return int(getattr(r, "status", 200)) == 200
+    except Exception:
+        return False
 
 
 def _launch_starcone() -> bool:
@@ -114,6 +123,10 @@ def main() -> None:
 
     if _is_debounced():
         _log("Handoff already in progress (debounced), exiting cleanly")
+        sys.exit(0)
+
+    if _car_node_healthy():
+        _log("StarCone car node already healthy on :8080, skip relaunch")
         sys.exit(0)
 
     _touch_lock()

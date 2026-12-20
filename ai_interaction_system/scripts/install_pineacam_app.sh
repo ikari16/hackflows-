@@ -88,6 +88,17 @@ import time
 
 def main() -> None:
     log_path = "/tmp/starcone_desktop_launch.log"
+    # 已在运行则直接退出，防止图标连点/双图标并发拉起两套服务（447MB 内存会被耗尽冻屏）
+    try:
+        import urllib.request
+
+        with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=0.6) as r:
+            if int(getattr(r, "status", 200)) == 200:
+                sys.exit(0)
+    except SystemExit:
+        raise
+    except Exception:
+        pass
     run_sh = "/root/starcone/scripts/run_tuanzi_on_board.sh"
     systemd_run = shutil.which("systemd-run")
     launched = False

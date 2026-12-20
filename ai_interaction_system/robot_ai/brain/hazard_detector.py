@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import json
 import logging
 import threading
@@ -154,6 +155,7 @@ class LocalEdgeHazardClassifier:
         self._meta: Dict[str, Any] = {}
         self._model_path: Optional[Path] = None
         self._load_attempted = False
+        self._last_used_mono: float = 0.0
         self._img_size: int = 224
         self._mean: Any = None
         self._std: Any = None
@@ -187,7 +189,12 @@ class LocalEdgeHazardClassifier:
                 import cv2  # type: ignore
                 import numpy as np  # type: ignore
 
+                try:
+                    cv2.setNumThreads(1)  # 板端 CPU/内存受限，单线程推理
+                except Exception:
+                    pass
                 self._net = cv2.dnn.readNetFromONNX(str(onnx_p))
+                self._last_used_mono = time.monotonic()
                 self._model_path = onnx_p
                 if meta_p is not None:
                     self._meta = json.loads(meta_p.read_text(encoding="utf-8"))
@@ -216,6 +223,21 @@ class LocalEdgeHazardClassifier:
     def is_available(self) -> bool:
         return self._ensure_loaded()
 
+    def maybe_unload_idle(self, idle_sec: float = 120.0, patrol_enabled: bool = False) -> bool:
+        """巡检关闭且 idle_sec 内无扫描时释放 DNN 会话；巡检开启时永不卸载；下次扫描自动重载."""
+        if patrol_enabled or self._net is None:
+            return False
+        if time.monotonic() - self._last_used_mono < idle_sec:
+            return False
+        with self._lock:
+            if self._net is None:
+                return False
+            self._net = None
+            self._load_attempted = False
+        gc.collect()
+        logger.info("本机端侧路障模型空闲已释放")
+        return True
+
     def get_info(self) -> Dict[str, Any]:
         onnx_p, meta_p = self._find_model_files()
         installed = onnx_p is not None and onnx_p.exists()
@@ -243,6 +265,7 @@ class LocalEdgeHazardClassifier:
         if (not roi_jpeg and bgr is None) or not self._ensure_loaded():
             return None
         t0 = time.perf_counter()
+        self._last_used_mono = time.monotonic()
         try:
             import cv2  # type: ignore
             import numpy as np  # type: ignore
@@ -321,6 +344,9 @@ class DistantHazardDetector:
         if m in VALID_HAZARD_ENGINE_MODES:
             self.engine_mode = m
         return self.engine_mode
+
+    def maybe_unload_idle(self, patrol_enabled: bool = False, idle_sec: float = 120.0) -> bool:
+        return self.local_edge.maybe_unload_idle(idle_sec=idle_sec, patrol_enabled=patrol_enabled)
 
     def get_status(self) -> Dict[str, Any]:
         return {

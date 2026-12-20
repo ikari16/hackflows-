@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections import OrderedDict
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -415,20 +416,25 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
     T2_RECONN = (428, 254, 192, 62)
     T2_EXIT = (448, 398, 172, 52)
 
-    sprite_cache: Dict[str, object] = {}
+    SPRITE_CACHE_MAX = 24
+    sprite_cache: "OrderedDict[str, object]" = OrderedDict()
 
     def get_sprite(skin: str, state: str):
         p = resolve_sprite_path(skin, state)
         if p is None:
             return None
         key = str(p)
-        if key not in sprite_cache:
+        if key in sprite_cache:
+            sprite_cache.move_to_end(key)
+        else:
             try:
                 loaded = image.load(key)
                 if loaded.width() == 240 and loaded.height() == 320:
                     loaded = loaded.crop(0, 40, 240, 240)
                 loaded = loaded.resize(368, 368)
                 sprite_cache[key] = loaded
+                while len(sprite_cache) > SPRITE_CACHE_MAX:
+                    sprite_cache.popitem(last=False)
             except Exception as exc:
                 print(f"[WARN] load sprite failed {key}: {exc}", flush=True)
                 return None
