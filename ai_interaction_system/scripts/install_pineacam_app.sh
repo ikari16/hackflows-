@@ -80,6 +80,7 @@ cat > "${APP_DIR}/main.py" <<'PY'
   - AX630C NPU 离线自定义唤醒词「团子」+ O5 实时语音调度器
 """
 
+import shutil
 import subprocess
 import sys
 import time
@@ -87,15 +88,37 @@ import time
 
 def main() -> None:
     log_path = "/tmp/starcone_desktop_launch.log"
-    with open(log_path, "wb") as log_f:
-        subprocess.Popen(
-            ["/bin/bash", "/root/starcone/scripts/run_tuanzi_on_board.sh"],
-            stdout=log_f,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
+    run_sh = "/root/starcone/scripts/run_tuanzi_on_board.sh"
+    systemd_run = shutil.which("systemd-run")
+    launched = False
+    if systemd_run:
+        unit = f"starcone-desktop-{int(time.time())}"
+        res = subprocess.run(
+            [
+                systemd_run,
+                "--no-block",
+                "--collect",
+                f"--unit={unit}",
+                "/bin/bash",
+                "-c",
+                f"/bin/bash {run_sh} > {log_path} 2>&1",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3.0,
+            check=False,
         )
+        launched = res.returncode == 0
+    if not launched:
+        with open(log_path, "wb") as log_f:
+            subprocess.Popen(
+                ["/bin/bash", run_sh],
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
     # 稍候 0.4s 让脚本脱离并开始接管屏幕，随后干净退出释放 launcher 槽位
     time.sleep(0.4)
     sys.exit(0)

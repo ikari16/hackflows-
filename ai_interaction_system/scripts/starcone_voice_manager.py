@@ -36,9 +36,27 @@ from robot_ai.net_utils import urlopen_smart
 O5_DIR = Path("/maixapp/modelbest/current/apps/map_omni_cam2")
 O5_BIN = O5_DIR / "o5-harness-rs"
 O5_LOG = O5_DIR / "o5_harness_rs.log"
+O5_HEADLESS_CFG = Path("/root/o5_headless_config.json")
 O5_CFG = Path("/root/o5_config.json")
 KWS_WORKER = ROOT_DIR / "scripts" / "starcone_kws_worker.py"
 CHIME_DIR = Path("/tmp/starcone_chimes")
+
+
+def _has_default_route() -> bool:
+    """0.1ms 检测 Linux 是否存在默认外网网关（脱机无 Wi-Fi 时立即返回 False，避免傻等 16 秒云端超时）."""
+    route_file = Path("/proc/net/route")
+    if not route_file.exists():
+        return True
+    try:
+        for line in route_file.read_text(encoding="utf-8", errors="ignore").splitlines()[1:]:
+            parts = line.strip().split()
+            if len(parts) >= 4 and parts[1] == "00000000":
+                flags = int(parts[3], 16)
+                if flags & 0x2:  # RTF_GATEWAY
+                    return True
+        return False
+    except Exception:
+        return True
 
 SENS_GAINS: Dict[str, Tuple[int, int]] = {
     "near": (30, 10),
@@ -263,6 +281,22 @@ class VoiceManager:
         if not continuous:
             _play_chime(self.chimes["wake"])
 
+        # 脱机无外网时快速提示，避免 O5 云端握手傻等 16 秒
+        if not _has_default_route():
+            print(f"[voice_mgr] 脱机无外网网关，跳过云端 O5 握手 (trigger={trigger_word})", flush=True)
+            self._report(
+                wake_status="offline",
+                last_triggered_word=trigger_word,
+                last_triggered_score=round(score, 3),
+                last_triggered_at=time.time(),
+                kws_ready=False,
+                listening_until_ts=0.0,
+            )
+            _play_chime(self.chimes["sleep"])
+            # 留出足够时间窗口让 2.4 寸屏 (4Hz) 稳定捕获 offline 状态并弹出离线提示
+            time.sleep(2.0 if continuous else 0.7)
+            return
+
         now = time.time()
         self._report(
             wake_status="connecting",
@@ -283,13 +317,17 @@ class VoiceManager:
         except Exception:
             self.o5_log_offset = 0
 
-        print(f"[voice_mgr] 拉起 O5 实时语音会话 (trigger={trigger_word}, continuous={continuous})", flush=True)
+        cfg_to_use = O5_HEADLESS_CFG if O5_HEADLESS_CFG.exists() else O5_CFG
+        env = dict(os.environ)
+        env["STARCONE_VOICE_HEADLESS"] = "1"
+        print(f"[voice_mgr] 拉起 O5 无头语音会话 (trigger={trigger_word}, continuous={continuous}, cfg={cfg_to_use.name})", flush=True)
         self.o5_ready = False
         self.o5_started_at = time.monotonic()
         self.listening_until = 0.0 if continuous else (time.monotonic() + timeout_sec + 8.0)
         self.o5_proc = subprocess.Popen(
-            [str(O5_BIN), "--headless", "--mode", "audio", "--config", str(O5_CFG)],
+            [str(O5_BIN), "--headless", "--mode", "audio", "--config", str(cfg_to_use)],
             cwd=str(O5_DIR),
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

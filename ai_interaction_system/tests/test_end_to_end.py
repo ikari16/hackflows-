@@ -838,6 +838,22 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_o5_harness_handoff_dual_configs(self) -> None:
+        """验证 O5 Harness 双配置生成：桌面配置自动接管进星果副驾，无头语音配置不含 displayFeederPath 零循环冲突."""
+        from scripts.setup_pineacam_o5 import generate_o5_config, generate_o5_headless_config
+
+        base = {"foreground": {}, "background": {}, "tools": {}, "audio": {}, "device": {}}
+        desktop_cfg = generate_o5_config(base)
+        headless_cfg = generate_o5_headless_config(base)
+
+        self.assertEqual(
+            desktop_cfg["device"]["displayFeederPath"],
+            "/root/starcone/scripts/starcone_display_feeder.py",
+        )
+        self.assertNotIn("displayFeederPath", headless_cfg.get("device", {}))
+        self.assertEqual(headless_cfg["foreground"]["omniMode"], "audio")
+        self.assertEqual(len(headless_cfg["tools"]["custom"]["http"]), 8)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

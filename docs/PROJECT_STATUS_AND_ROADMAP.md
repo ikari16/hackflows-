@@ -11,7 +11,7 @@
 | :--- | :--- | :--- |
 | **1. 产品差异化、BOM 与专利（`ik76`）** | 2025–2026 竞品对标、燃油车 AI 行动副驾定型、¥150~¥220 量产 BOM 与 ¥399~¥499 定价测算、**3 项发明 + 1 项实用新型专利布局** | 已归档于 [PRODUCT_STRATEGY_AND_PATENTS.md](./PRODUCT_STRATEGY_AND_PATENTS.md) |
 | **2. 四皮肤表情与动作（`济宁下小雨` & `晴天`）** | 团子 / 紫金灭霸 / 抽象奶蛙 / 永雏塔菲（46 张 `240×320` PNG + `tuanzi_face.html` 350ms 实时同步）+ `OBSTACLE` 最高优先级锁定 + 持久敲木鱼 | 2.4 寸物理屏与 `/tuanzi` 大屏真机同步跑通 |
-| **3. 松果桌面图标 & 极简体验** | `/maixapp/apps/starcone_copilot/`（「星果副驾」128×128 桌面图标 + `app.info` 注册，免 SSH 一键启动）、`/app` 车主极简手机伴侣页、4 大一键驾驶场景模式 | `gen_app_info.py` 已刷新，`/app` 返回 `HTTP 200` |
+| **3. 松果桌面图标 & Harness 自动接管** | `/maixapp/apps/starcone_copilot/`（「星果副驾」桌面图标）+ **`O5 Harness → 星果副驾` 自动无缝接管**（零修改 `/maixapp/modelbest/`，无头语音切至独立 `o5_headless_config.json`）+ 脱机断网唤醒快速提示 + `/app` 车主手机页 + 4 大一键模式 | 自动化测试 **`15/15 OK`**（待插板同步生效） |
 | **4. 2.4 寸物理屏 & NPU 离线唤醒** | `640×480` 思源黑体极简纯黑主屏（2 行 HUD + 右上唯一 `控制` 键）+ 二级哑光控制台；`am_3332_192_int8.mud` 离线唤醒词「团子」（20,888 汉字库热重载）+ ALSA 硬件音量调节 | 实机唤醒词日志得分 `0.16~0.19`，当前 `gate=0.15` 在线待机 |
 | **5. 松果原生硬件传感器（零 ESP32）** | [pinecam_sensors.py](../ai_interaction_system/robot_ai/hardware/pinecam_sensors.py)：直接驱动内置 **ST LSM6DSOW 六轴 IMU**（10Hz 姿态/重力眼神/高负荷门控/急刹锁录像/熄火微振检测）+ **cw2015 电池计** + **板载警示灯** | `--esp32 native` 在线：`roll=-4.1°`, `pitch=-1.6°`, `vbat=4.17V` |
 | **6. 端侧离线远距路障识别（MobileNetV2）** | GX10 1,230 张 7 类数据集训练，导出 **`hazard_edge_v1.onnx`（8.49 MB · `256×256`）** 并已推送进 GitHub 及刷入松果本机 | 7 类 **`88.59%`**（同基准 `90.14%`）、危险召回 **`92.96%`**、误报 **`4.76%`**，本机实测 **`~302–364ms/帧`** |

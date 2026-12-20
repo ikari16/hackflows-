@@ -24,6 +24,7 @@ from robot_ai.pinecone.harness_bridge import O5_COPILOT_TASK_PROMPT, build_o5_cu
 
 DEFAULT_EXAMPLE = Path("/maixapp/modelbest/current/apps/map_omni_cam2/config.example.json")
 DEFAULT_TARGET = Path("/root/o5_config.json")
+DEFAULT_HEADLESS_TARGET = Path("/root/o5_headless_config.json")
 
 
 def generate_o5_config(
@@ -83,14 +84,47 @@ def generate_o5_config(
     if display_feeder_path:
         dev = cfg.setdefault("device", {})
         dev["displayFeederPath"] = display_feeder_path
+    else:
+        dev = cfg.get("device")
+        if isinstance(dev, dict):
+            dev.pop("displayFeederPath", None)
 
+    return cfg
+
+
+def generate_o5_headless_config(
+    base_cfg: dict,
+    starcone_url: str = "http://127.0.0.1:8080",
+    enable_background: bool = False,
+    amap_key: str = "",
+    voice: str = "builtin:zh-female-bright.wav",
+    output_volume: Optional[int] = 92,
+    input_volume: Optional[int] = 62,
+    auto_start: bool = True,
+    anti_self_interrupt: bool = True,
+) -> dict:
+    """生成给 starcone_voice_manager.py 使用的无头音频配置（不含 displayFeederPath，避免循环接管）."""
+    cfg = generate_o5_config(
+        base_cfg,
+        starcone_url=starcone_url,
+        enable_background=enable_background,
+        amap_key=amap_key,
+        voice=voice,
+        output_volume=output_volume,
+        input_volume=input_volume,
+        auto_start=auto_start,
+        display_feeder_path="",
+        anti_self_interrupt=anti_self_interrupt,
+    )
+    cfg.setdefault("foreground", {})["omniMode"] = "audio"
     return cfg
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="生成松果 CAM O5 Harness 配置文件 /root/o5_config.json")
     parser.add_argument("--example", type=Path, default=DEFAULT_EXAMPLE, help="官方 config.example.json 路径")
-    parser.add_argument("--output", type=Path, default=DEFAULT_TARGET, help="输出路径（默认 /root/o5_config.json）")
+    parser.add_argument("--output", type=Path, default=DEFAULT_TARGET, help="桌面 O5 Harness 输出路径（默认 /root/o5_config.json，含自动接管进入星果副驾）")
+    parser.add_argument("--headless-output", type=Path, default=None, help="星果语音调度器无头音频配置路径（默认同目录 o5_headless_config.json）")
     parser.add_argument("--starcone-url", type=str, default="http://127.0.0.1:8080", help="本机 StarCone 服务地址")
     parser.add_argument("--amap-key", type=str, default="", help="可选：高德地图 Web Key")
     parser.add_argument("--voice", type=str, default="builtin:zh-female-bright.wav", help="O5 内置音色")
@@ -122,9 +156,27 @@ def main() -> None:
         anti_self_interrupt=not args.allow_barge_in,
     )
 
+    headless_cfg = generate_o5_headless_config(
+        base_cfg,
+        starcone_url=args.starcone_url,
+        enable_background=args.enable_background,
+        amap_key=args.amap_key,
+        voice=args.voice,
+        output_volume=args.volume,
+        input_volume=args.input_volume,
+        auto_start=not args.no_auto_start,
+        anti_self_interrupt=not args.allow_barge_in,
+    )
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[OK] 已成功写入松果 O5 Harness 配置: {args.output}")
+
+    headless_out = args.headless_output or (args.output.parent / "o5_headless_config.json")
+    headless_out.parent.mkdir(parents=True, exist_ok=True)
+    headless_out.write_text(json.dumps(headless_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(f"[OK] 已成功写入桌面 O5 Harness 配置: {args.output}（点桌面 O5 Harness 将自动进入星果副驾）")
+    print(f"[OK] 已成功写入无头语音专用配置: {headless_out}（无 displayFeederPath，零冲突）")
     print(
         f"     音色: {merged['foreground']['voice']} | 播报音量: {merged.get('audio', {}).get('outputVolume')} "
         f"| 近场麦增益: {merged.get('audio', {}).get('inputVolume')} | nearAgc: {merged.get('audio', {}).get('nearAgc')} "

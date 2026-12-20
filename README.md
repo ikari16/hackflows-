@@ -21,7 +21,7 @@
 | **飞书官方企业机器人** | ✅ 已真机跑通 | **`feishu_app`**（`StarCone` → `星果副驾测试群`，自动换取 `tenant_access_token` 永不过期），已从松果硬件直发消息送达 | — |
 | **免 Key 实时天气 & 后台定时提醒** | ✅ 已真机跑通 | Open-Meteo 实时天气与恶劣气象驾驶建议 + 后台到点倒计时提醒器（播报 + 推飞书） | — |
 | **手机/电脑集成控制台 `/debug`、`/app`、`/settings`** | ✅ 已真机跑通 | 均已同步更新：**端侧 `MobileNetV2` 引擎切换**、**原生 `LSM6DSOW` 姿态与电量遥测**、15fps 双视窗、行车记录仪、云端 MCP 与 10 平台机器人账号管理 | — |
-| **松果原厂桌面一键启动图标** | ✅ 已真机跑通 | `/maixapp/apps/starcone_copilot/`（「星果副驾」图标已注册进桌面，脱离电脑 SSH 一键点开，支持 `--autostart`） | — |
+| **松果原厂桌面一键启动 & Harness 自动接管** | ✅ 已完成（待插板刷入） | `/maixapp/apps/starcone_copilot/`（「星果副驾」桌面图标）+ **`o5_config.json` 自动接管桥**（点原厂「O5 Harness」也会自动进入星果副驾全中文触控屏，无头语音使用独立 `o5_headless_config.json` 零循环冲突，且脱机断网唤醒 0.1ms 快速提示） | 插上松果 USB/Wi-Fi 同步上板 |
 | **真实环境语音唤醒与回声联调** | 🟡 实机阈值已调优 | 板端 NPU「团子」唤醒词已实测得分 `0.16~0.19` 并调至 `gate=0.15`，待现场多轮嘈杂环境与 5 条核心指令回归 | 赛前 10 分钟真声彩排 |
 
 > 完整模块清单、差距分析与按小时拆分的下一步行动计划请看：**[项目现状审计与下一步落地路线图](./docs/PROJECT_STATUS_AND_ROADMAP.md)**。
@@ -63,7 +63,7 @@ hackflows-/
 │   │   └── start_all_local.py                 # 电脑本地零硬件仿真联调入口
 │   ├── firmware_reference/                    # 【已归档】ik76 早期编写的 ESP32 串口协议参考（V3.0 已弃用外接 ESP32）
 │   ├── training/                              # 华硕 GX10 7类路障采集/清洗/训练/导出 ONNX 全套脚本与指南
-│   └── tests/test_end_to_end.py               # 14 项全链路单元与端到端自动化测试
+│   └── tests/test_end_to_end.py               # 15 项全链路单元与端到端自动化测试
 ├── hardware/README.md                         # 硬件结构说明（当前仓内暂未提交外壳 CAD/实物文件）
 ├── firmware/README.md                         # 【已归档废弃】原 ESP32-S3 方案已由松果原生传感器替代，未交付独立固件
 └── ui_and_pitch/                              # 已入仓：济宁下小雨 & 晴天四皮肤表情交付包；暂未入仓：PPT 与演示视频
@@ -77,7 +77,7 @@ hackflows-/
 ```bash
 cd ai_interaction_system
 
-# 运行 14 项全链路单元与端到端测试（约 2 秒完成）
+# 运行 15 项全链路单元与端到端测试（约 8 秒完成）
 python3 tests/test_end_to_end.py
 
 # 启动本地一体化仿真服务（端口 8080 网关 + 8090 网页 UI）

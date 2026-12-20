@@ -103,7 +103,7 @@ def _get_local_ip() -> str:
         s.close()
         return ip
     except Exception:
-        return "192.168.43.23"
+        return "10.33.59.1"
 
 
 def resolve_sprite_path(skin: str, tuanzi_state: str) -> Optional[Path]:
@@ -488,6 +488,8 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                     show_msg(f"已听到「{wk_last_word or primary_word}」，正在接通语音...", 4.5)
                 elif wk_status == "listening":
                     show_msg("语音已就绪，请直接说出指令", 4.0)
+                elif wk_status == "offline":
+                    show_msg("已唤醒但未联网：离线触控/路障/记录仪可用，连热点即可对话", 5.5)
                 elif wk_status == "standby" and last_wake_status in ("listening", "connecting"):
                     show_msg(f"对话已结束，回到「{primary_word}」离线待机", 3.2)
                 last_wake_status = wk_status
@@ -760,6 +762,9 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                 elif wk_status == "connecting":
                     dot_col = C_AMBER
                     top_lbl = "接通语音..."
+                elif wk_status == "offline":
+                    dot_col = C_AMBER
+                    top_lbl = "离线待机"
                 elif wk_mode == "tap_talk":
                     dot_col = C_MUTED
                     top_lbl = "静音待机"
