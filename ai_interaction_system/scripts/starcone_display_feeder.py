@@ -72,6 +72,8 @@ def _launch_starcone() -> bool:
                     systemd_run,
                     "--no-block",
                     "--collect",
+                    "-p",
+                    "KillMode=none",
                     f"--unit={unit}",
                     "/bin/bash",
                     "-c",

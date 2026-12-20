@@ -2,6 +2,10 @@
 # 一键进入「松果 2.4 寸全中文触屏 + 板端 NPU 离线自定义唤醒词(默认「团子」) + O5 实时语音 + StarCone 8工具伴侣」展演模式
 set -euo pipefail
 
+# 兼容 systemd-run / 开机自启 / 桌面非登录 Shell，补全 MaixPy / AX630C 动态库路径
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/bin:/opt/usr/bin:/opt/scripts:/soc/bin:/soc/scripts:${PATH:-}"
+export LD_LIBRARY_PATH="/usr/local/lib:/usr/lib:/opt/lib:/opt/usr/lib:/soc/lib:${LD_LIBRARY_PATH:-}"
+
 STAR_DIR="/root/starcone"
 
 echo "[1/5] 停止 launcher.service 与旧进程，彻底释放屏幕、触摸与麦克风句柄..."

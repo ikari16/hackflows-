@@ -21,7 +21,7 @@
 | **飞书官方企业机器人** | ✅ 已真机跑通 | **`feishu_app`**（`StarCone` → `星果副驾测试群`，自动换取 `tenant_access_token` 永不过期），已从松果硬件直发消息送达 | — |
 | **免 Key 实时天气 & 后台定时提醒** | ✅ 已真机跑通 | Open-Meteo 实时天气与恶劣气象驾驶建议 + 后台到点倒计时提醒器（播报 + 推飞书） | — |
 | **手机/电脑集成控制台 `/debug`、`/app`、`/settings`** | ✅ 已真机跑通 | 均已同步更新：**端侧 `MobileNetV2` 引擎切换**、**原生 `LSM6DSOW` 姿态与电量遥测**、15fps 双视窗、行车记录仪、云端 MCP 与 10 平台机器人账号管理 | — |
-| **松果原厂桌面一键启动 & Harness 自动接管** | ✅ 已完成（待插板刷入） | `/maixapp/apps/starcone_copilot/`（「星果副驾」桌面图标）+ **`o5_config.json` 自动接管桥**（点原厂「O5 Harness」也会自动进入星果副驾全中文触控屏，无头语音使用独立 `o5_headless_config.json` 零循环冲突，且脱机断网唤醒 0.1ms 快速提示） | 插上松果 USB/Wi-Fi 同步上板 |
+| **松果原厂桌面一键启动 & Harness 自动接管** | ✅ 已真机跑通 | `/maixapp/apps/starcone_copilot/`（「星果副驾」桌面图标）+ **`o5_config.json` 自动接管桥**（点原厂「O5 Harness」也会自动进入星果副驾全中文触控屏，`systemd-run -p KillMode=none` + 补全 `LD_LIBRARY_PATH` 实机验收通过，无头语音使用独立 `o5_headless_config.json` 零循环冲突，脱机断网唤醒 0.1ms 快速提示） | — |
 | **真实环境语音唤醒与回声联调** | 🟡 实机阈值已调优 | 板端 NPU「团子」唤醒词已实测得分 `0.16~0.19` 并调至 `gate=0.15`，待现场多轮嘈杂环境与 5 条核心指令回归 | 赛前 10 分钟真声彩排 |
 
 > 完整模块清单、差距分析与按小时拆分的下一步行动计划请看：**[项目现状审计与下一步落地路线图](./docs/PROJECT_STATUS_AND_ROADMAP.md)**。

@@ -98,6 +98,8 @@ def main() -> None:
                 systemd_run,
                 "--no-block",
                 "--collect",
+                "-p",
+                "KillMode=none",
                 f"--unit={unit}",
                 "/bin/bash",
                 "-c",
