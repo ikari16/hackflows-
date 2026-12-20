@@ -1,0 +1,120 @@
+{
+  "total": 685,
+  "accuracy_7class": 0.7416,
+  "macro_f1_7class": 0.714,
+  "real_human_count": 565,
+  "real_human_acc": 0.7788,
+  "real_human_macro_f1": 0.7692,
+  "by_source": {
+    "cabin_quiet_synth": {
+      "count": 8,
+      "acc": 1.0
+    },
+    "casia_zh_real": {
+      "count": 240,
+      "acc": 0.7458
+    },
+    "esc50_ambient_real": {
+      "count": 29,
+      "acc": 0.931
+    },
+    "esc50_real": {
+      "count": 56,
+      "acc": 0.7857
+    },
+    "ravdess_real": {
+      "count": 240,
+      "acc": 0.7917
+    },
+    "zh_driving_prosodic": {
+      "count": 112,
+      "acc": 0.5357
+    }
+  },
+  "per_class": {
+    "happy": {
+      "support": 96,
+      "recall": 0.5833
+    },
+    "angry_stress": {
+      "support": 120,
+      "recall": 0.7583
+    },
+    "sad": {
+      "support": 88,
+      "recall": 0.6023
+    },
+    "tired_yawn": {
+      "support": 40,
+      "recall": 0.825
+    },
+    "surprised_alert": {
+      "support": 184,
+      "recall": 0.7337
+    },
+    "confused_question": {
+      "support": 16,
+      "recall": 0.625
+    },
+    "neutral_ambient": {
+      "support": 141,
+      "recall": 0.922
+    }
+  },
+  "confusion": {
+    "happy": {
+      "happy": 56,
+      "neutral_ambient": 19,
+      "surprised_alert": 13,
+      "sad": 1,
+      "angry_stress": 4,
+      "tired_yawn": 2,
+      "confused_question": 1
+    },
+    "angry_stress": {
+      "angry_stress": 91,
+      "confused_question": 3,
+      "surprised_alert": 18,
+      "neutral_ambient": 4,
+      "sad": 1,
+      "happy": 3
+    },
+    "sad": {
+      "sad": 53,
+      "tired_yawn": 10,
+      "happy": 2,
+      "neutral_ambient": 18,
+      "surprised_alert": 5
+    },
+    "tired_yawn": {
+      "tired_yawn": 33,
+      "neutral_ambient": 4,
+      "sad": 2,
+      "surprised_alert": 1
+    },
+    "surprised_alert": {
+      "sad": 21,
+      "surprised_alert": 135,
+      "happy": 19,
+      "tired_yawn": 2,
+      "confused_question": 1,
+      "neutral_ambient": 3,
+      "angry_stress": 3
+    },
+    "confused_question": {
+      "happy": 5,
+      "confused_question": 10,
+      "neutral_ambient": 1
+    },
+    "neutral_ambient": {
+      "neutral_ambient": 130,
+      "confused_question": 2,
+      "surprised_alert": 2,
+      "happy": 2,
+      "sad": 5
+    }
+  },
+  "best_epoch": 5,
+  "backbone": "microsoft/wavlm-base-plus",
+  "train_sec": 310.6
+}

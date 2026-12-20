@@ -12,6 +12,8 @@ venv/
 models/
 *.wav
 !assets/voice_alerts/*.wav
+!assets/edge_models/tuanzi_reply_audio/*.wav
+!assets/edge_models/voice_demo_samples/*.wav
 *.mp3
 
 # 系统临时文件

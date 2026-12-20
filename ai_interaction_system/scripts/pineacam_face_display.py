@@ -766,6 +766,9 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                 elif wk_status == "connecting":
                     dot_col = C_AMBER
                     top_lbl = "接通语音..."
+                elif wk_status == "mic_busy":
+                    dot_col = C_AMBER
+                    top_lbl = "情绪听声..."
                 elif wk_status == "offline":
                     dot_col = C_AMBER
                     top_lbl = "离线待机"

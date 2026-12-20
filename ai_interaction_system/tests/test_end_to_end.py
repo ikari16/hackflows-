@@ -854,6 +854,188 @@ class TestGasolineCarEndToEndIntegration(unittest.TestCase):
         self.assertEqual(headless_cfg["foreground"]["omniMode"], "audio")
         self.assertEqual(len(headless_cfg["tools"]["custom"]["http"]), 8)
 
+    def test_voice_emotion_sensing_and_exit_to_launcher(self) -> None:
+        """验证 7 类声音情绪感知 API、配置持久化、表情联动/路障优先级保护、WAV 分析及模拟返回原厂桌面."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from robot_ai.brain.voice_emotion_schema import build_reaction_payload
+
+        # 1. GET /api/v1/voice_emotion 以及 /api/v1/state & /api/v1/settings 中的 voice_emotion 契约
+        ve0 = self._ui_get_json("/api/v1/voice_emotion")
+        self.assertTrue(ve0["ok"])
+        self.assertTrue(ve0["enabled"])
+        self.assertEqual(ve0["engine"], "edge")
+        self.assertTrue(ve0["speak_reply"])
+        self.assertTrue(ve0["auto_react"])
+        self.assertIsInstance(ve0["edge_ready"], bool)
+        self.assertFalse(ve0["busy"])
+        self.assertIn("model_file", ve0["model_meta"])
+        self.assertIn("size_mb", ve0["model_meta"])
+        self.assertIn("arch", ve0["model_meta"])
+        self.assertIn("accuracy", ve0["model_meta"])
+        self.assertIn("avg_ms", ve0["model_meta"])
+        self.assertEqual(len(ve0["demo_samples"]), 7)
+        for sample in ve0["demo_samples"]:
+            for key in ("emotion", "zh_label", "file", "tuanzi_state"):
+                self.assertIn(key, sample)
+
+        st0 = self._ui_get_json("/api/v1/state")
+        self.assertIn("voice_emotion", st0)
+        self.assertEqual(st0["voice_emotion"]["engine"], "edge")
+
+        set0 = self._ui_get_json("/api/v1/settings")
+        self.assertIn("voice_emotion", set0)
+        self.assertEqual(set0["voice_emotion"]["engine"], "edge")
+
+        # 2. POST /api/v1/voice_emotion/config 与 POST /api/v1/settings 持久化验证
+        ve_cfg1 = self._ui_post_json(
+            "/api/v1/voice_emotion/config",
+            {
+                "enabled": True,
+                "engine": "auto",
+                "gx10_url": "http://127.0.0.1:18088/v1/voice/emotion",
+                "speak_reply": False,
+                "auto_react": True,
+            },
+        )
+        self.assertTrue(ve_cfg1["ok"])
+        self.assertEqual(ve_cfg1["engine"], "auto")
+        self.assertFalse(ve_cfg1["speak_reply"])
+        self.assertEqual(ve_cfg1["gx10_url"], "http://127.0.0.1:18088/v1/voice/emotion")
+
+        rt_path = Path(self.cfg["system"]["runtime_profile_path"])
+        self.assertTrue(rt_path.exists())
+        saved_rt = json.loads(rt_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_rt["voice_emotion"]["engine"], "auto")
+        self.assertFalse(saved_rt["voice_emotion"]["speak_reply"])
+
+        set_upd = self._ui_post_json(
+            "/api/v1/settings",
+            {
+                "voice_emotion": {
+                    "engine": "edge",
+                    "speak_reply": True,
+                    "auto_react": True,
+                }
+            },
+        )
+        self.assertTrue(set_upd["ok"])
+        self.assertEqual(set_upd["voice_emotion"]["engine"], "edge")
+        self.assertTrue(set_upd["voice_emotion"]["speak_reply"])
+        saved_rt2 = json.loads(rt_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_rt2["voice_emotion"]["engine"], "edge")
+        self.assertTrue(saved_rt2["voice_emotion"]["speak_reply"])
+
+        # 3. 本地无 onnxruntime 时 POST /api/v1/voice_emotion/demo 优雅返回 JSON 错误不报 500
+        demo_res = self._ui_post_json(
+            "/api/v1/voice_emotion/demo",
+            {"sample": "angry_stress", "engine": "edge", "speak": False},
+        )
+        if ve0["edge_ready"]:
+            self.assertTrue(demo_res["ok"])
+            self.assertIn("result", demo_res)
+        else:
+            self.assertFalse(demo_res["ok"])
+            self.assertEqual(demo_res["error"], "edge_onnx_unavailable_on_host")
+
+        # 4. 通过 Mock GX10 服务验证 POST /api/v1/voice_emotion/analyze (JSON wav_base64 & 原始 audio/wav)
+        #    以及 angry_stress -> moku、tired_yawn -> drowsy 和 OBSTACLE 最高优先级守卫
+        mock_emotion_queue = ["angry_stress", "tired_yawn", "happy"]
+
+        class MockGX10VoiceHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length) if length > 0 else b""
+                emo = mock_emotion_queue.pop(0) if mock_emotion_queue else "happy"
+                probs = {
+                    "happy": 0.02,
+                    "angry_stress": 0.02,
+                    "sad": 0.02,
+                    "tired_yawn": 0.02,
+                    "surprised_alert": 0.02,
+                    "confused_question": 0.02,
+                    "neutral_ambient": 0.02,
+                }
+                probs[emo] = 0.88
+                payload = build_reaction_payload(probs=probs, rms_db=-18.0, engine="gx10_mock", latency_ms=12.5)
+                out = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        gx_srv = HTTPServer(("127.0.0.1", 0), MockGX10VoiceHandler)
+        gx_port = gx_srv.server_address[1]
+        threading.Thread(target=gx_srv.serve_forever, daemon=True).start()
+        try:
+            self._ui_post_json(
+                "/api/v1/voice_emotion/config",
+                {"gx10_url": f"http://127.0.0.1:{gx_port}/v1/voice/emotion", "engine": "gx10"},
+            )
+            sample_wav = (
+                ROOT_DIR / "assets" / "edge_models" / "voice_demo_samples" / "angry_stress.wav"
+            ).read_bytes()
+
+            # 4a. JSON wav_base64 -> angry_stress 触发木鱼解压
+            an_json = self._ui_post_json(
+                "/api/v1/voice_emotion/analyze",
+                {
+                    "wav_base64": base64.b64encode(sample_wav).decode("ascii"),
+                    "engine": "gx10",
+                    "speak": False,
+                },
+            )
+            self.assertTrue(an_json["ok"])
+            self.assertEqual(an_json["result"]["emotion"], "angry_stress")
+            self.assertTrue(self.orch.moku_mode_active)
+            self.assertEqual(an_json["ui_state"]["tuanzi_state"], "moku")
+            self.assertGreaterEqual(an_json["ui_state"]["moku_count"], 1)
+
+            # 4b. 原始 audio/wav POST -> tired_yawn 触发防困 drowsy
+            req_wav = urllib.request.Request(
+                f"http://127.0.0.1:{self.brain_port}/api/v1/voice_emotion/analyze?engine=gx10&speak=0",
+                data=sample_wav,
+                headers={"Content-Type": "audio/wav"},
+                method="POST",
+            )
+            with urlopen_smart(req_wav, timeout=5.0) as r:
+                an_raw = json.loads(r.read().decode("utf-8"))
+            self.assertTrue(an_raw["ok"])
+            self.assertEqual(an_raw["result"]["emotion"], "tired_yawn")
+            self.assertEqual(an_raw["ui_state"]["tuanzi_state"], "drowsy")
+            self.assertEqual(len(an_raw["voice_emotion"]["history"]), 2)
+
+            # 4c. 路障 OBSTACLE 最高优先级守卫：激活路障后声音情绪不得覆盖 OBSTACLE
+            self._ui_post_json(
+                "/api/v1/hazard/scan",
+                {"simulated_hazard": "fallen_tree", "synthesize_audio": False},
+            )
+            self.assertEqual(self._ui_get_json("/api/v1/state")["ui_state"]["tuanzi_state"], "obstacle")
+            an_blocked = self._ui_post_json(
+                "/api/v1/voice_emotion/analyze",
+                {
+                    "wav_base64": base64.b64encode(sample_wav).decode("ascii"),
+                    "engine": "gx10",
+                    "speak": False,
+                },
+            )
+            self.assertTrue(an_blocked["ok"])
+            self.assertTrue(an_blocked["result"].get("reaction_suppressed_by_hazard"))
+            self.assertEqual(an_blocked["ui_state"]["tuanzi_state"], "obstacle")
+            self._ui_post_json("/api/v1/hazard/clear", {})
+        finally:
+            gx_srv.shutdown()
+            gx_srv.server_close()
+
+        # 5. POST /api/v1/system/exit_to_launcher (Mac 非板端模拟返回原厂桌面)
+        exit_res = self._ui_post_json("/api/v1/system/exit_to_launcher", {})
+        self.assertTrue(exit_res["ok"])
+        self.assertTrue(exit_res["simulated"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

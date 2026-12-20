@@ -1,0 +1,348 @@
+{
+  "model_file": "voice_emotion_edge_v1.onnx",
+  "size_mb": 8.49,
+  "arch": "mobilenet_v2_mel3ch_kd",
+  "teacher_backbone": "microsoft/wavlm-base-plus",
+  "input_shape": [
+    1,
+    3,
+    64,
+    126
+  ],
+  "audio_params": {
+    "sample_rate": 16000,
+    "window_sec": 3.0,
+    "num_samples": 48000,
+    "n_fft": 512,
+    "hop_length": 384,
+    "n_mels": 64,
+    "fmin": 50.0,
+    "fmax": 7600.0,
+    "num_frames": 126
+  },
+  "classes": [
+    "happy",
+    "angry_stress",
+    "sad",
+    "tired_yawn",
+    "surprised_alert",
+    "confused_question",
+    "neutral_ambient"
+  ],
+  "reactions": {
+    "happy": {
+      "zh_label": "开心愉悦",
+      "tuanzi_state": "happy",
+      "alt_tuanzi_state": "excited",
+      "esp_cmd": "HAPPY",
+      "starcone_emotion": "happy",
+      "light_rgb": [
+        0,
+        200,
+        60
+      ],
+      "light_mode": "solid",
+      "priority": 2,
+      "min_confidence": 0.45,
+      "replies": [
+        "听你声音这么开心，我也跟着高兴起来啦！一路好心情！",
+        "哇，今天心情不错呀！团子陪你开开心心一路顺风！",
+        "哈哈，听到你笑我就放心了，注意看路保持好心情哦！"
+      ]
+    },
+    "angry_stress": {
+      "zh_label": "烦躁路怒",
+      "tuanzi_state": "moku",
+      "alt_tuanzi_state": "moku",
+      "esp_cmd": "MOKU",
+      "starcone_emotion": "moku",
+      "light_rgb": [
+        255,
+        160,
+        40
+      ],
+      "light_mode": "blink",
+      "priority": 4,
+      "min_confidence": 0.48,
+      "replies": [
+        "消消气消消气，我陪你敲木鱼积功德，不跟前车置气！",
+        "深呼吸一下，安全第一，团子帮你把烦心事都敲走！",
+        "别上火别上火，慢一点稳一点，平平安安到家最重要！"
+      ]
+    },
+    "sad": {
+      "zh_label": "低落叹气",
+      "tuanzi_state": "sad",
+      "alt_tuanzi_state": "love",
+      "esp_cmd": "SAD",
+      "starcone_emotion": "sad",
+      "light_rgb": [
+        0,
+        80,
+        220
+      ],
+      "light_mode": "breathe",
+      "priority": 3,
+      "min_confidence": 0.46,
+      "replies": [
+        "听起来有点累、不太开心，我一直陪着你，别给自己太大压力。",
+        "辛苦啦，要不要放首舒缓的音乐，我安静陪你开一段？",
+        "抱抱你，不管遇到什么事，先平平安安开回家歇一歇吧。"
+      ]
+    },
+    "tired_yawn": {
+      "zh_label": "困倦哈欠",
+      "tuanzi_state": "drowsy",
+      "alt_tuanzi_state": "drowsy",
+      "esp_cmd": "DROWSY",
+      "starcone_emotion": "drowsy",
+      "light_rgb": [
+        255,
+        180,
+        0
+      ],
+      "light_mode": "blink",
+      "priority": 5,
+      "min_confidence": 0.45,
+      "replies": [
+        "听到你有点犯困啦！打起精神，要不要我帮你找最近的服务区歇十分钟？",
+        "困意上来了可别硬撑，开一点车窗吹吹风，安全第一！",
+        "精神提起来！团子给你亮提神灯，坚持不住一定要靠边休息哦！"
+      ]
+    },
+    "surprised_alert": {
+      "zh_label": "惊呼预警",
+      "tuanzi_state": "surprised",
+      "alt_tuanzi_state": "obstacle",
+      "esp_cmd": "OBSTACLE",
+      "starcone_emotion": "surprised",
+      "light_rgb": [
+        255,
+        40,
+        40
+      ],
+      "light_mode": "blink",
+      "priority": 6,
+      "min_confidence": 0.5,
+      "replies": [
+        "小心！发生什么情况了？稳住方向盘，注意观察周围！",
+        "吓我一跳！注意保持车距，减速慢行看清前方！",
+        "警惕！听到异常动静了，请务必注意行车安全！"
+      ]
+    },
+    "confused_question": {
+      "zh_label": "疑惑提问",
+      "tuanzi_state": "confused",
+      "alt_tuanzi_state": "thinking",
+      "esp_cmd": "THINK",
+      "starcone_emotion": "confused",
+      "light_rgb": [
+        255,
+        180,
+        0
+      ],
+      "light_mode": "solid",
+      "priority": 2,
+      "min_confidence": 0.46,
+      "replies": [
+        "怎么啦？听你语气有点疑惑，直接问我就好！",
+        "嗯？是不是在找路或者有什么不确定？需要我帮你查一下吗？",
+        "别着急，有什么问题随时告诉我，团子帮你看看！"
+      ]
+    },
+    "neutral_ambient": {
+      "zh_label": "平静待机",
+      "tuanzi_state": "idle",
+      "alt_tuanzi_state": "listening",
+      "esp_cmd": "IDLE",
+      "starcone_emotion": "neutral",
+      "light_rgb": [
+        0,
+        120,
+        200
+      ],
+      "light_mode": "breathe",
+      "priority": 1,
+      "min_confidence": 0.0,
+      "replies": [
+        ""
+      ]
+    }
+  },
+  "ort_max_diff": 7.2e-06,
+  "edge_metrics": {
+    "total": 685,
+    "accuracy_7class": 0.7066,
+    "macro_f1_7class": 0.6682,
+    "real_human_count": 565,
+    "real_human_acc": 0.7628,
+    "real_human_macro_f1": 0.7666,
+    "by_source": {
+      "cabin_quiet_synth": {
+        "count": 8,
+        "acc": 1.0
+      },
+      "casia_zh_real": {
+        "count": 240,
+        "acc": 0.7208
+      },
+      "esc50_ambient_real": {
+        "count": 29,
+        "acc": 0.931
+      },
+      "esc50_real": {
+        "count": 56,
+        "acc": 0.9286
+      },
+      "ravdess_real": {
+        "count": 240,
+        "acc": 0.7458
+      },
+      "zh_driving_prosodic": {
+        "count": 112,
+        "acc": 0.4018
+      }
+    },
+    "per_class": {
+      "happy": {
+        "support": 96,
+        "recall": 0.5208
+      },
+      "angry_stress": {
+        "support": 120,
+        "recall": 0.75
+      },
+      "sad": {
+        "support": 88,
+        "recall": 0.4773
+      },
+      "tired_yawn": {
+        "support": 40,
+        "recall": 0.725
+      },
+      "surprised_alert": {
+        "support": 184,
+        "recall": 0.7554
+      },
+      "confused_question": {
+        "support": 16,
+        "recall": 0.625
+      },
+      "neutral_ambient": {
+        "support": 141,
+        "recall": 0.8794
+      }
+    },
+    "confusion": {
+      "happy": {
+        "happy": 50,
+        "confused_question": 4,
+        "surprised_alert": 21,
+        "neutral_ambient": 12,
+        "angry_stress": 4,
+        "tired_yawn": 3,
+        "sad": 2
+      },
+      "angry_stress": {
+        "angry_stress": 90,
+        "neutral_ambient": 3,
+        "surprised_alert": 21,
+        "happy": 6
+      },
+      "sad": {
+        "sad": 42,
+        "neutral_ambient": 22,
+        "angry_stress": 6,
+        "tired_yawn": 4,
+        "surprised_alert": 7,
+        "confused_question": 4,
+        "happy": 3
+      },
+      "tired_yawn": {
+        "tired_yawn": 29,
+        "neutral_ambient": 6,
+        "sad": 5
+      },
+      "surprised_alert": {
+        "sad": 21,
+        "surprised_alert": 139,
+        "neutral_ambient": 6,
+        "confused_question": 2,
+        "happy": 7,
+        "angry_stress": 9
+      },
+      "confused_question": {
+        "neutral_ambient": 3,
+        "confused_question": 10,
+        "happy": 3
+      },
+      "neutral_ambient": {
+        "confused_question": 4,
+        "happy": 6,
+        "surprised_alert": 4,
+        "neutral_ambient": 124,
+        "sad": 3
+      }
+    },
+    "best_epoch": 23,
+    "arch": "mobilenet_v2_mel3ch_kd",
+    "train_sec": 59.7
+  },
+  "teacher_metrics": {
+    "accuracy_7class": 0.7416,
+    "macro_f1_7class": 0.714,
+    "real_human_acc": 0.7788,
+    "real_human_macro_f1": 0.7692
+  },
+  "demo_samples": [
+    {
+      "emotion": "happy",
+      "zh_label": "开心愉悦",
+      "file": "happy.wav",
+      "source": "casia_zh_real",
+      "val_prob": 0.9163
+    },
+    {
+      "emotion": "angry_stress",
+      "zh_label": "烦躁路怒",
+      "file": "angry_stress.wav",
+      "source": "casia_zh_real",
+      "val_prob": 0.9512
+    },
+    {
+      "emotion": "sad",
+      "zh_label": "低落叹气",
+      "file": "sad.wav",
+      "source": "casia_zh_real",
+      "val_prob": 0.9242
+    },
+    {
+      "emotion": "tired_yawn",
+      "zh_label": "困倦哈欠",
+      "file": "tired_yawn.wav",
+      "source": "zh_driving_prosodic",
+      "val_prob": 0.8296
+    },
+    {
+      "emotion": "surprised_alert",
+      "zh_label": "惊呼预警",
+      "file": "surprised_alert.wav",
+      "source": "casia_zh_real",
+      "val_prob": 0.9277
+    },
+    {
+      "emotion": "confused_question",
+      "zh_label": "疑惑提问",
+      "file": "confused_question.wav",
+      "source": "zh_driving_prosodic",
+      "val_prob": 0.9711
+    },
+    {
+      "emotion": "neutral_ambient",
+      "zh_label": "平静待机",
+      "file": "neutral_ambient.wav",
+      "source": "casia_zh_real",
+      "val_prob": 0.9736
+    }
+  ]
+}

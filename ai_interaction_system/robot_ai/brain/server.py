@@ -13,6 +13,7 @@ import threading
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from robot_ai.brain.fsm import InteractionOrchestrator
@@ -155,6 +156,9 @@ class GX10BrainServer:
                     return
                 if path == "/api/v1/hazard/patrol":
                     self._send_json(orch.get_hazard_patrol_state())
+                    return
+                if path == "/api/v1/voice_emotion":
+                    self._send_json(orch.get_voice_emotion_status())
                     return
                 if path == "/api/v1/modes":
                     self._send_json(orch.get_scenario_modes_payload())
@@ -331,6 +335,51 @@ class GX10BrainServer:
             def do_POST(self) -> None:  # noqa: N802
                 parsed = urllib.parse.urlparse(self.path)
                 path = parsed.path
+
+                if path == "/api/v1/voice_emotion/analyze":
+                    query = urllib.parse.parse_qs(parsed.query)
+                    ctype = (self.headers.get("Content-Type") or "").lower()
+                    length = int(self.headers.get("Content-Length", "0"))
+                    raw_body = self.rfile.read(length) if length > 0 else b""
+                    engine_opt: Optional[str] = query.get("engine", [None])[0]
+                    speak_opt: Optional[bool] = None
+                    if "speak" in query:
+                        speak_opt = str(query["speak"][0]).lower() not in ("0", "false", "no")
+                    if "audio/" in ctype or "application/octet-stream" in ctype or raw_body[:4] == b"RIFF":
+                        wav_bytes = raw_body
+                    else:
+                        try:
+                            jbody = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                        except (UnicodeDecodeError, json.JSONDecodeError):
+                            self._send_json(
+                                {"ok": False, "error": "invalid_json"},
+                                status=HTTPStatus.BAD_REQUEST,
+                            )
+                            return
+                        b64_str = str(jbody.get("wav_base64") or jbody.get("audio_base64") or "")
+                        if "," in b64_str and b64_str.startswith("data:"):
+                            b64_str = b64_str.split(",", 1)[1]
+                        try:
+                            wav_bytes = base64.b64decode(b64_str) if b64_str else b""
+                        except Exception:
+                            self._send_json(
+                                {"ok": False, "error": "invalid_base64"},
+                                status=HTTPStatus.BAD_REQUEST,
+                            )
+                            return
+                        if jbody.get("engine") is not None:
+                            engine_opt = str(jbody.get("engine"))
+                        if jbody.get("speak") is not None:
+                            speak_opt = bool(jbody.get("speak"))
+                    self._send_json(
+                        orch.analyze_voice_emotion_wav(
+                            wav_bytes=wav_bytes,
+                            engine=engine_opt,
+                            speak=speak_opt,
+                        )
+                    )
+                    return
+
                 try:
                     body = self._read_json()
                 except json.JSONDecodeError:
@@ -544,6 +593,37 @@ class GX10BrainServer:
                         orch.set_hazard_patrol(
                             enabled=bool(body.get("enabled", False)),
                             interval_sec=body.get("interval_sec"),
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/voice_emotion/config":
+                    persist = bool(body.get("persist", True))
+                    self._send_json(orch.update_voice_emotion_config(body, persist=persist))
+                    return
+
+                if path == "/api/v1/voice_emotion/demo":
+                    sample = str(body.get("sample", "angry_stress"))
+                    engine_opt = str(body["engine"]) if body.get("engine") is not None else None
+                    speak_opt = bool(body["speak"]) if body.get("speak") is not None else None
+                    self._send_json(
+                        orch.run_voice_emotion_demo(
+                            sample=sample,
+                            engine=engine_opt,
+                            speak=speak_opt,
+                        )
+                    )
+                    return
+
+                if path == "/api/v1/voice_emotion/mic_scan":
+                    dur = float(body.get("duration_sec", 3.0))
+                    engine_opt = str(body["engine"]) if body.get("engine") is not None else None
+                    speak_opt = bool(body["speak"]) if body.get("speak") is not None else None
+                    self._send_json(
+                        orch.run_voice_emotion_board_mic(
+                            duration_sec=dur,
+                            engine=engine_opt,
+                            speak=speak_opt,
                         )
                     )
                     return

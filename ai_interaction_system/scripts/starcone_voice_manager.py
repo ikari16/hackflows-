@@ -181,6 +181,7 @@ class VoiceManager:
         self.o5_ready: bool = False
         self.o5_started_at: float = 0.0
         self.listening_until: float = 0.0
+        self.kws_pause_until: float = 0.0
 
     def _report(self, **patch: Any) -> None:
         _http_post_json(f"{self.api_base}/api/v1/wake_words/runtime", patch)
@@ -387,17 +388,19 @@ class VoiceManager:
                 manual_seq = int(rt.get("manual_action_seq", 0))
                 manual_action = str(rt.get("manual_action", "")) if manual_seq > self.last_manual_seq else ""
 
-                # 处理触屏/网页手动指令（唤醒 / 结束对话 / 重连）
+                # 处理触屏/网页手动指令（唤醒 / 结束对话 / 重连 / 声音情绪借用麦克风）
                 if manual_action:
                     self.last_manual_seq = manual_seq
                     self._report(ack_manual_seq=manual_seq)
                     if manual_action == "wake":
+                        self.kws_pause_until = 0.0
                         self._start_o5_session("手动唤醒", 1.0, timeout_sec, sens, continuous=(mode == "always_on"))
                         self.active_cfg_version = version
                         self.active_mode = mode
                         self.active_sens = sens
                         continue
                     elif manual_action == "sleep":
+                        self.kws_pause_until = 0.0
                         self._stop_o5(play_sleep_tone=True)
                         if mode == "wake_word":
                             self._start_kws(cfg)
@@ -406,9 +409,27 @@ class VoiceManager:
                             self._report(wake_status="tap_standby", kws_ready=False, listening_until_ts=0.0)
                         continue
                     elif manual_action == "reconnect":
+                        self.kws_pause_until = 0.0
                         self._stop_o5(play_sleep_tone=False)
                         self._stop_kws()
                         self.active_cfg_version = -1
+                    elif manual_action == "pause_kws":
+                        self._stop_kws()
+                        self.kws_pause_until = time.monotonic() + 8.0
+                        _apply_mic_hardware(muted=False, sens=sens)
+                        self._report(wake_status="mic_busy", kws_ready=False, listening_until_ts=0.0)
+                        print("[voice_mgr] 暂停 NPU 唤醒词监听以让出 ALSA 麦克风 (8s 安全保护)", flush=True)
+                        continue
+                    elif manual_action == "resume_kws":
+                        self.kws_pause_until = 0.0
+                        print("[voice_mgr] 收到恢复指令，释放麦克风借用", flush=True)
+                        if self.o5_proc is None:
+                            if mode == "wake_word":
+                                self._start_kws(cfg)
+                            elif mode == "tap_talk":
+                                _apply_mic_hardware(muted=True, sens=sens)
+                                self._report(wake_status="tap_standby", kws_ready=False, listening_until_ts=0.0)
+                        continue
 
                 # 配置版本/模式/灵敏度变更处理
                 cfg_changed = (version != self.active_cfg_version) or (mode != self.active_mode)
@@ -429,8 +450,8 @@ class VoiceManager:
                         _apply_mic_hardware(muted=True, sens=sens)
                         self._report(wake_status="tap_standby", kws_ready=False, listening_until_ts=0.0)
                     else:
-                        # wake_word 模式：若当前正在对话则等本轮结束再切新词，若在待机则立刻热重载 NPU 唤醒词！
-                        if self.o5_proc is None:
+                        # wake_word 模式：若当前正在对话或麦克风被借用则暂不拉起 KWS，否则立刻热重载 NPU 唤醒词！
+                        if self.o5_proc is None and time.monotonic() >= self.kws_pause_until:
                             self._start_kws(cfg)
 
                 # 检查 NPU 唤醒词是否命中
@@ -475,6 +496,16 @@ class VoiceManager:
                             else:
                                 _apply_mic_hardware(muted=True, sens=sens)
                                 self._report(wake_status="tap_standby", listening_until_ts=0.0)
+                elif self.kws_pause_until > 0.0:
+                    # 麦克风借用期：不自动重启 KWS；到期后作为安全网自动恢复
+                    if time.monotonic() >= self.kws_pause_until:
+                        print("[voice_mgr] 麦克风借用期满，安全自动恢复守护", flush=True)
+                        self.kws_pause_until = 0.0
+                        if mode == "wake_word":
+                            self._start_kws(cfg)
+                        elif mode == "tap_talk":
+                            _apply_mic_hardware(muted=True, sens=sens)
+                            self._report(wake_status="tap_standby", kws_ready=False, listening_until_ts=0.0)
                 elif mode == "wake_word":
                     # 确保 KWS 子进程在待机期间存活
                     if self.kws_proc is None or self.kws_proc.poll() is not None:

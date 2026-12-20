@@ -177,6 +177,20 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
   }
   .chip.temp { border-color: rgba(229,160,55,0.45); color: #F9D99A; }
 
+  /* 声音情绪感知卡片 */
+  .emo-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .emo-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--panel-2); border: 1px solid var(--line-hi); color: var(--text);
+  }
+  .emo-pill.is-danger { background: rgba(229,72,77,0.18); border-color: rgba(229,72,77,0.52); color: #FFC0C2; }
+  .emo-pill.is-amber { background: rgba(229,160,55,0.16); border-color: rgba(229,160,55,0.50); color: #F9D99A; }
+  .emo-pill.is-ok { background: rgba(48,196,141,0.16); border-color: rgba(48,196,141,0.50); color: #A6F4D5; }
+  .emo-pill.is-cool { background: rgba(96,165,250,0.15); border-color: rgba(96,165,250,0.45); color: #BFDBFE; }
+  .emo-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  .emo-chips button { min-height: 32px; padding: 0 8px; font-size: 12px; border-radius: 8px; }
+
   .toast {
     position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
     transform: translate(-50%, 10px); opacity: 0; pointer-events: none; z-index: 99;
@@ -229,6 +243,31 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
     <div class="g2">
       <button class="primary" id="wakeBtn" onclick="toggleWake()">唤醒说话</button>
       <button class="amber" id="mokuBtn" onclick="postApi('/api/v1/moku',{synthesize_audio:false},'敲木鱼')">敲木鱼 · 0</button>
+    </div>
+  </section>
+
+  <!-- 2.5 声音情绪实时感知（7 类车载情绪 · 8.49MB 端侧离线 ONNX） -->
+  <section class="card" id="appVeCard">
+    <div class="hd">
+      <span class="title">声音情绪实时感知</span>
+      <span class="sub mono" id="appVeModelStat">离线 ONNX 就绪</span>
+    </div>
+    <div class="emo-row">
+      <span class="emo-pill" id="appVeBadge">平静待机 · --%</span>
+      <span class="sub mono" id="appVeMeta">7 类车载情绪 · 端侧离线</span>
+    </div>
+    <div class="msg-bubble" id="appVeQuote">「喊一声或点下方听 3 秒，团子实时感知你的语气情绪并温柔回应。」</div>
+    <div class="g2">
+      <button class="primary" id="appVeBoardBtn" onclick="runAppBoardMicEmotion()">松果麦听 3 秒</button>
+      <button id="appVePhoneBtn" onclick="toggleAppPhoneMicEmotion()">手机麦监听</button>
+    </div>
+    <div class="emo-chips">
+      <button class="danger" onclick="runAppEmotionDemo('angry_stress')">路怒→木鱼</button>
+      <button class="amber" onclick="runAppEmotionDemo('tired_yawn')">犯困→提神</button>
+      <button class="ok" onclick="runAppEmotionDemo('happy')">开心</button>
+      <button onclick="runAppEmotionDemo('sad')">难过</button>
+      <button class="danger" onclick="runAppEmotionDemo('surprised_alert')">惊呼</button>
+      <button onclick="runAppEmotionDemo('confused_question')">疑惑</button>
     </div>
   </section>
 
@@ -756,6 +795,9 @@ async function refresh() {
     // Muse 手机桥
     renderMuse(data.muse);
 
+    // 声音情绪实时感知
+    if (data.voice_emotion) renderAppVoiceEmotion(data.voice_emotion);
+
     // 下车清单
     const chips = [];
     (rem.permanent_items || []).forEach(it => chips.push(`<span class="chip">${it.name || it}</span>`));
@@ -787,6 +829,225 @@ async function loadInitMeta() {
       }
     }
   } catch (e) {}
+}
+
+const APP_VE_META = {
+  angry_stress: {zh: "烦躁路怒", cls: "is-danger"},
+  tired_yawn: {zh: "困倦哈欠", cls: "is-amber"},
+  happy: {zh: "开心愉悦", cls: "is-ok"},
+  sad: {zh: "低落叹气", cls: "is-cool"},
+  surprised_alert: {zh: "惊呼预警", cls: "is-danger"},
+  confused_question: {zh: "疑惑提问", cls: "is-cool"},
+  neutral_ambient: {zh: "平静待机", cls: ""}
+};
+let appVeBoardBusy = false;
+let appVeMicOn = false;
+let appVeCtx = null;
+let appVeStream = null;
+let appVeProc = null;
+let appVeGain = null;
+let appVeTimer = null;
+let appVeInFlight = false;
+const APP_VE_CAP = 16000 * 3;
+let appVeRing = new Float32Array(APP_VE_CAP);
+let appVePos = 0;
+let appVeFilled = 0;
+
+function renderAppVoiceEmotion(ve) {
+  if (!ve) return;
+  const statEl = document.getElementById("appVeModelStat");
+  if (statEl) {
+    if (ve.engine === "gx10") {
+      statEl.textContent = "GX10 WavLM";
+      statEl.style.color = "var(--ok)";
+    } else if (ve.edge_ready) {
+      statEl.textContent = "离线 ONNX 就绪";
+      statEl.style.color = "var(--ok)";
+    } else {
+      statEl.textContent = "端侧模型待就绪";
+      statEl.style.color = "var(--amber)";
+    }
+  }
+  const r = ve.last_result;
+  if (r && r.emotion) {
+    const m = APP_VE_META[r.emotion] || {zh: r.zh_label || r.emotion, cls: ""};
+    const conf = r.confidence !== undefined ? `${(Number(r.confidence) * 100).toFixed(0)}%` : "--%";
+    const badge = document.getElementById("appVeBadge");
+    if (badge) {
+      badge.textContent = `${r.zh_label || m.zh} · ${conf}`;
+      badge.className = "emo-pill" + (m.cls ? " " + m.cls : "");
+    }
+    const meta = document.getElementById("appVeMeta");
+    if (meta) {
+      const ms = r.latency_ms !== undefined ? `${Math.round(Number(r.latency_ms))}ms` : "";
+      meta.textContent = ms ? `${ms} · ${r.engine || ve.engine || "edge"}` : (r.engine || ve.engine || "edge");
+    }
+    const quote = document.getElementById("appVeQuote");
+    if (quote && r.reply_text) {
+      quote.textContent = `「${r.reply_text}」`;
+    }
+  }
+}
+
+async function runAppEmotionDemo(sample) {
+  const m = APP_VE_META[sample];
+  toast(`真声测试：${(m && m.zh) || sample}...`);
+  const res = await postApi("/api/v1/voice_emotion/demo", {sample, speak: true});
+  if (res && res.voice_emotion) renderAppVoiceEmotion(res.voice_emotion);
+  else if (res && (res.result || res.last_result)) renderAppVoiceEmotion({last_result: res.result || res.last_result});
+}
+
+async function runAppBoardMicEmotion() {
+  if (appVeBoardBusy) return;
+  appVeBoardBusy = true;
+  const btn = document.getElementById("appVeBoardBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "松果麦听 3 秒中..."; }
+  try {
+    const res = await postApi("/api/v1/voice_emotion/mic_scan", {duration_sec: 3.0, speak: true});
+    if (res && res.voice_emotion) renderAppVoiceEmotion(res.voice_emotion);
+    else if (res && (res.result || res.last_result)) renderAppVoiceEmotion({last_result: res.result || res.last_result});
+    const r = res && (res.result || res.last_result || (res.voice_emotion && res.voice_emotion.last_result));
+    if (r && (r.zh_label || r.emotion)) {
+      toast(`感知到：${r.zh_label || r.emotion}`);
+    }
+  } finally {
+    appVeBoardBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = "松果麦听 3 秒"; }
+  }
+}
+
+function appDownsample16k(input, srcRate) {
+  if (!srcRate || srcRate === 16000) return input;
+  const ratio = srcRate / 16000;
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = input[idx] || 0;
+    const s1 = input[Math.min(idx + 1, input.length - 1)] || 0;
+    out[i] = s0 + (s1 - s0) * frac;
+  }
+  return out;
+}
+
+function appEncodeWav16k(samples) {
+  const len = samples.length;
+  const buf = new ArrayBuffer(44 + len * 2);
+  const view = new DataView(buf);
+  const putStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  putStr(0, "RIFF");
+  view.setUint32(4, 36 + len * 2, true);
+  putStr(8, "WAVE");
+  putStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true);
+  view.setUint32(28, 16000 * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  putStr(36, "data");
+  view.setUint32(40, len * 2, true);
+  let off = 44;
+  for (let i = 0; i < len; i++, off += 2) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Uint8Array(buf);
+}
+
+function appU8ToB64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function stopAppPhoneMicEmotion() {
+  appVeMicOn = false;
+  appVeInFlight = false;
+  if (appVeTimer) { clearInterval(appVeTimer); appVeTimer = null; }
+  if (appVeProc) { try { appVeProc.disconnect(); } catch (e) {} appVeProc = null; }
+  if (appVeGain) { try { appVeGain.disconnect(); } catch (e) {} appVeGain = null; }
+  if (appVeStream) { try { appVeStream.getTracks().forEach(t => t.stop()); } catch (e) {} appVeStream = null; }
+  if (appVeCtx) { try { appVeCtx.close(); } catch (e) {} appVeCtx = null; }
+  const btn = document.getElementById("appVePhoneBtn");
+  if (btn) { btn.textContent = "手机麦监听"; btn.className = ""; }
+}
+
+async function toggleAppPhoneMicEmotion() {
+  if (appVeMicOn) {
+    stopAppPhoneMicEmotion();
+    toast("已停止手机麦监听");
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("HTTP 局域网无法调用手机麦，请点左侧「松果麦听 3 秒」");
+    return;
+  }
+  try {
+    appVeStream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const AC = window.AudioContext || window.webkitAudioContext;
+    appVeCtx = new AC();
+    if (appVeCtx.state === "suspended") await appVeCtx.resume();
+    const src = appVeCtx.createMediaStreamSource(appVeStream);
+    appVeProc = appVeCtx.createScriptProcessor(4096, 1, 1);
+    appVeGain = appVeCtx.createGain();
+    appVeGain.gain.value = 0;
+    appVeRing = new Float32Array(APP_VE_CAP);
+    appVePos = 0;
+    appVeFilled = 0;
+
+    appVeProc.onaudioprocess = (ev) => {
+      if (!appVeMicOn) return;
+      const pcm = appDownsample16k(ev.inputBuffer.getChannelData(0), appVeCtx.sampleRate);
+      for (let i = 0; i < pcm.length; i++) {
+        appVeRing[appVePos] = pcm[i];
+        appVePos = (appVePos + 1) % APP_VE_CAP;
+        if (appVeFilled < APP_VE_CAP) appVeFilled++;
+      }
+    };
+    src.connect(appVeProc);
+    appVeProc.connect(appVeGain);
+    appVeGain.connect(appVeCtx.destination);
+
+    appVeMicOn = true;
+    const btn = document.getElementById("appVePhoneBtn");
+    if (btn) { btn.textContent = "停止监听 (● LIVE)"; btn.className = "ok"; }
+    toast("手机麦实时情绪监听已开启");
+
+    appVeTimer = setInterval(async () => {
+      if (!appVeMicOn || appVeInFlight || appVeFilled < 19200) return;
+      appVeInFlight = true;
+      try {
+        const out = new Float32Array(appVeFilled);
+        if (appVeFilled < APP_VE_CAP) {
+          out.set(appVeRing.subarray(0, appVeFilled));
+        } else {
+          const first = APP_VE_CAP - appVePos;
+          out.set(appVeRing.subarray(appVePos), 0);
+          out.set(appVeRing.subarray(0, appVePos), first);
+        }
+        const wavB64 = appU8ToB64(appEncodeWav16k(out));
+        const res = await fetch("/api/v1/voice_emotion/analyze", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({wav_base64: wavB64, speak: true})
+        });
+        const data = await res.json();
+        if (data && data.voice_emotion) renderAppVoiceEmotion(data.voice_emotion);
+        else if (data && (data.result || data.last_result)) renderAppVoiceEmotion({last_result: data.result || data.last_result});
+      } catch (e) {} finally {
+        appVeInFlight = false;
+      }
+    }, 2200);
+  } catch (e) {
+    stopAppPhoneMicEmotion();
+    toast("手机麦不可用，请改用「松果麦听 3 秒」");
+  }
 }
 
 loadInitMeta();

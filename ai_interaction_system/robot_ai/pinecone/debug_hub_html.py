@@ -306,6 +306,31 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
   .tag a { color: var(--text-3); text-decoration: none; font-size: 14px; line-height: 1; }
   .tag a:hover { color: var(--danger); }
 
+  /* 声音情绪实时感知组件（哑光工业风） */
+  .ve-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--panel-2); border: 1px solid var(--line-strong); color: var(--text);
+  }
+  .ve-pill.is-danger { background: rgba(229,72,77,0.16); border-color: rgba(229,72,77,0.48); color: #fca5a5; }
+  .ve-pill.is-amber { background: rgba(230,149,53,0.16); border-color: rgba(230,149,53,0.48); color: #fbd38d; }
+  .ve-pill.is-ok { background: rgba(34,197,94,0.15); border-color: rgba(34,197,94,0.45); color: #86efac; }
+  .ve-pill.is-cool { background: rgba(96,165,250,0.14); border-color: rgba(96,165,250,0.42); color: #93c5fd; }
+  .ve-quote {
+    font-size: 13px; color: var(--text); line-height: 1.5;
+    padding: 8px 11px; border-radius: 8px;
+    background: var(--panel); border-left: 2px solid var(--line-strong);
+  }
+  .ve-demo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 7px; }
+  .ve-prob-list { display: flex; flex-direction: column; gap: 6px; }
+  .ve-prob-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 44px; align-items: center; gap: 10px; font-size: 12px; }
+  .ve-prob-lbl { color: var(--text-2); white-space: nowrap; }
+  .ve-prob-row.top .ve-prob-lbl { color: var(--text); font-weight: 600; }
+  .ve-prob-track { height: 6px; border-radius: 999px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--line); }
+  .ve-prob-fill { height: 100%; width: 0%; border-radius: 999px; background: #525c6e; transition: width 0.28s ease; }
+  .ve-prob-pct { font-family: var(--mono); font-size: 11px; color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
+  .ve-prob-row.top .ve-prob-pct { color: var(--text); font-weight: 600; }
+
   /* 灯光色点（哑光克制） */
   .swatch {
     width: 24px; height: 24px; min-height: 24px; padding: 0; border-radius: 50%;
@@ -673,6 +698,73 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
             <div>
               <span class="lbl">快捷预设</span>
               <div class="wrap" id="wakePresets"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 7 类实时声音情绪感知（8.49MB 端侧离线 ONNX + 18 条团子中文语音安抚） -->
+        <div class="section">
+          <div class="sec-hd">
+            <span class="sec-title">声音情绪实时感知（7 类车载情绪 · 端侧 ONNX）</span>
+            <span class="sec-note mono" id="veEngineBadge">8.49MB 离线 ONNX</span>
+          </div>
+          <div class="set-row">
+            <div class="set-info">
+              <span class="set-k">推理引擎与联动开关</span>
+              <span class="set-d" id="veModelSub">MobileNetV2 蒸馏模型 · 断网离线独立运行，支持联动团子表情、木鱼/提神灯与中文回应</span>
+            </div>
+            <div class="set-ctrl" style="flex-wrap:wrap;">
+              <select id="veEngineSel" onchange="saveVoiceEmotionCfg({engine:this.value})" style="width:auto;min-width:154px;min-height:32px;padding:4px 9px;font-size:12px;">
+                <option value="edge">8.49MB 离线 ONNX</option>
+                <option value="gx10">GX10 WavLM GPU</option>
+                <option value="auto">自动协同 (GX10+ONNX)</option>
+              </select>
+              <button class="sm ok" id="veAutoReactBtn" onclick="toggleVeFlag('auto_react')">自动表情联动：开</button>
+              <button class="sm ok" id="veSpeakReplyBtn" onclick="toggleVeFlag('speak_reply')">喇叭语音回应：开</button>
+            </div>
+          </div>
+          <div class="sec-body">
+            <div class="bridge-box">
+              <div class="bridge-title" style="flex-wrap:wrap;gap:8px;">
+                <div class="row" style="flex-wrap:wrap;">
+                  <span class="ve-pill" id="veEmoPill">平静待机 · --%</span>
+                  <span class="mono" style="font-size:11.5px;color:var(--text-3);" id="veEmoMeta">等待感知 · 端侧离线就绪</span>
+                </div>
+                <span class="mono" style="font-size:11px;color:var(--text-3);" id="veEmoStateTag">TUANZI: IDLE</span>
+              </div>
+              <div class="ve-quote" id="veReplyQuote">「等待松果麦克风采集或点击下方真声样本，一键体验团子 7 类情绪安抚。」</div>
+            </div>
+
+            <div class="row" style="flex-wrap:wrap;">
+              <button class="primary" id="veBoardMicBtn" onclick="runBoardMicEmotion()">松果麦录 3 秒感知</button>
+              <button id="veBrowserMicBtn" onclick="toggleBrowserMicEmotion()">电脑/手机麦持续监听</button>
+              <span class="mono" style="font-size:11.5px;color:var(--text-3);" id="veMicStatus">就绪 · 支持板端 3s 直录或浏览器 16kHz 实时流</span>
+            </div>
+
+            <div>
+              <span class="lbl">7 类真声样本一键实测（真实车载录音样本 → 端侧推理 + 团子语音回应）</span>
+              <div class="ve-demo-grid">
+                <button class="sm ok" onclick="runEmotionDemo('happy')">开心愉悦</button>
+                <button class="sm danger" onclick="runEmotionDemo('angry_stress')">烦躁路怒→木鱼</button>
+                <button class="sm" onclick="runEmotionDemo('sad')">低落叹气</button>
+                <button class="sm amber" onclick="runEmotionDemo('tired_yawn')">困倦哈欠→提神</button>
+                <button class="sm danger" onclick="runEmotionDemo('surprised_alert')">惊呼预警</button>
+                <button class="sm" onclick="runEmotionDemo('confused_question')">疑惑提问</button>
+                <button class="sm ghost" onclick="runEmotionDemo('neutral_ambient')">平静待机</button>
+              </div>
+            </div>
+
+            <div>
+              <span class="lbl">7 类情绪实时概率分布</span>
+              <div class="ve-prob-list" id="veProbBars">
+                <div class="ve-prob-row" id="veRow_angry_stress"><span class="ve-prob-lbl">烦躁路怒</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_angry_stress"></div></div><span class="ve-prob-pct" id="vePct_angry_stress">0.0%</span></div>
+                <div class="ve-prob-row" id="veRow_tired_yawn"><span class="ve-prob-lbl">困倦哈欠</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_tired_yawn"></div></div><span class="ve-prob-pct" id="vePct_tired_yawn">0.0%</span></div>
+                <div class="ve-prob-row" id="veRow_happy"><span class="ve-prob-lbl">开心愉悦</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_happy"></div></div><span class="ve-prob-pct" id="vePct_happy">0.0%</span></div>
+                <div class="ve-prob-row" id="veRow_sad"><span class="ve-prob-lbl">低落叹气</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_sad"></div></div><span class="ve-prob-pct" id="vePct_sad">0.0%</span></div>
+                <div class="ve-prob-row" id="veRow_surprised_alert"><span class="ve-prob-lbl">惊呼预警</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_surprised_alert"></div></div><span class="ve-prob-pct" id="vePct_surprised_alert">0.0%</span></div>
+                <div class="ve-prob-row" id="veRow_confused_question"><span class="ve-prob-lbl">疑惑提问</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_confused_question"></div></div><span class="ve-prob-pct" id="vePct_confused_question">0.0%</span></div>
+                <div class="ve-prob-row" id="veRow_neutral_ambient"><span class="ve-prob-lbl">平静待机</span><div class="ve-prob-track"><div class="ve-prob-fill" id="veBar_neutral_ambient"></div></div><span class="ve-prob-pct" id="vePct_neutral_ambient">0.0%</span></div>
+              </div>
             </div>
           </div>
         </div>
@@ -1782,6 +1874,9 @@ async function loadSettingsOnce() {
     if (s.hazard_vision) {
       renderHazardVisionMeta(s.hazard_vision);
     }
+    if (s.voice_emotion) {
+      renderVoiceEmotion(s.voice_emotion);
+    }
   } catch (e) {}
   try {
     const v = await (await fetch("/api/v1/hardware/volume")).json();
@@ -1992,6 +2087,7 @@ async function refreshState() {
     }
     if (data.dashcam) renderDashcam(data.dashcam);
     if (data.wake_words) renderWake(data.wake_words);
+    if (data.voice_emotion) renderVoiceEmotion(data.voice_emotion);
 
     document.getElementById("museStateTxt").textContent = curPendingMuse ? `待授权：${curPendingMuse.title}` : "无待办事务";
     if (curPendingMuse) updatePhoneBridge(curPendingMuse);
@@ -2020,6 +2116,315 @@ async function refreshState() {
     document.getElementById("sbConn").textContent = "离线";
   } finally {
     stateRefreshing = false;
+  }
+}
+
+const VE_CLASSES = [
+  {key:"angry_stress", zh:"烦躁路怒", pill:"is-danger", color:"var(--danger)"},
+  {key:"tired_yawn", zh:"困倦哈欠", pill:"is-amber", color:"var(--amber)"},
+  {key:"happy", zh:"开心愉悦", pill:"is-ok", color:"var(--ok)"},
+  {key:"sad", zh:"低落叹气", pill:"is-cool", color:"#60a5fa"},
+  {key:"surprised_alert", zh:"惊呼预警", pill:"is-danger", color:"var(--danger)"},
+  {key:"confused_question", zh:"疑惑提问", pill:"is-cool", color:"#c084fc"},
+  {key:"neutral_ambient", zh:"平静待机", pill:"", color:"var(--inv-bg)"}
+];
+const VE_MAP = Object.fromEntries(VE_CLASSES.map(c => [c.key, c]));
+
+let veState = {enabled: true, engine: "edge", auto_react: true, speak_reply: true, edge_ready: false, busy: false};
+let veBoardBusy = false;
+let veMicActive = false;
+let veAudioCtx = null;
+let veMediaStream = null;
+let veProcessor = null;
+let veZeroGain = null;
+let veMicTimer = null;
+let veMicInFlight = false;
+const VE_RING_CAP = 16000 * 3;
+let veRing = new Float32Array(VE_RING_CAP);
+let veRingPos = 0;
+let veRingFilled = 0;
+
+function renderVoiceEmotion(ve) {
+  if (!ve) return;
+  if (ve.enabled !== undefined) veState.enabled = Boolean(ve.enabled);
+  if (ve.engine) veState.engine = ve.engine;
+  if (ve.auto_react !== undefined) veState.auto_react = Boolean(ve.auto_react);
+  if (ve.speak_reply !== undefined) veState.speak_reply = Boolean(ve.speak_reply);
+  if (ve.edge_ready !== undefined) veState.edge_ready = Boolean(ve.edge_ready);
+  veState.busy = Boolean(ve.busy);
+
+  const mm = ve.model_meta || {};
+  const sz = mm.size_mb ? `${Number(mm.size_mb).toFixed(2)}MB` : "8.49MB";
+  const badge = document.getElementById("veEngineBadge");
+  if (badge) {
+    if (veState.engine === "gx10") {
+      badge.textContent = "GX10 WavLM GPU";
+      badge.style.color = "var(--ok)";
+    } else if (veState.engine === "auto") {
+      badge.textContent = `自动协同 · GX10 / ${sz} ONNX`;
+      badge.style.color = "var(--ok)";
+    } else {
+      badge.textContent = veState.edge_ready ? `${sz} 离线 ONNX` : "ONNX 待就绪";
+      badge.style.color = veState.edge_ready ? "var(--ok)" : "var(--amber)";
+    }
+  }
+  const sub = document.getElementById("veModelSub");
+  if (sub && mm.model_file) {
+    const acc = mm.accuracy ? ` · ${(Number(mm.accuracy) * 100).toFixed(1)}% acc` : "";
+    const ms = mm.avg_ms ? ` · ~${Math.round(Number(mm.avg_ms))}ms` : "";
+    sub.textContent = `${mm.model_file} (${sz}${acc}${ms}) · 7 类车载情绪离线识别与团子联动`;
+  }
+
+  const sel = document.getElementById("veEngineSel");
+  if (sel && document.activeElement !== sel && veState.engine) {
+    sel.value = veState.engine;
+  }
+  const arBtn = document.getElementById("veAutoReactBtn");
+  if (arBtn) {
+    arBtn.textContent = veState.auto_react ? "自动表情联动：开" : "自动表情联动：关";
+    arBtn.className = veState.auto_react ? "sm ok" : "sm ghost";
+  }
+  const spBtn = document.getElementById("veSpeakReplyBtn");
+  if (spBtn) {
+    spBtn.textContent = veState.speak_reply ? "喇叭语音回应：开" : "喇叭语音回应：关";
+    spBtn.className = veState.speak_reply ? "sm ok" : "sm ghost";
+  }
+
+  const r = ve.last_result;
+  if (r && r.emotion) {
+    const meta = VE_MAP[r.emotion] || {zh: r.zh_label || r.emotion, pill: "", color: "var(--inv-bg)"};
+    const confPct = r.confidence !== undefined ? `${(Number(r.confidence) * 100).toFixed(0)}%` : "--%";
+    const pill = document.getElementById("veEmoPill");
+    if (pill) {
+      pill.textContent = `${r.zh_label || meta.zh} · ${confPct}`;
+      pill.className = "ve-pill" + (meta.pill ? " " + meta.pill : "");
+    }
+    const emoMeta = document.getElementById("veEmoMeta");
+    if (emoMeta) {
+      const ms = r.latency_ms !== undefined ? `${Math.round(Number(r.latency_ms))}ms` : "--ms";
+      const eng = r.engine || veState.engine || "edge";
+      emoMeta.textContent = `耗时 ${ms} · 引擎 ${eng}${r.triggered ? " · 已触发联动" : ""}`;
+    }
+    const stTag = document.getElementById("veEmoStateTag");
+    if (stTag) {
+      const tst = (r.tuanzi_state || "idle").toUpperCase();
+      stTag.textContent = r.esp_cmd ? `TUANZI: ${tst} · ESP: ${r.esp_cmd}` : `TUANZI: ${tst}`;
+    }
+    const q = document.getElementById("veReplyQuote");
+    if (q && r.reply_text) {
+      q.textContent = `「${r.reply_text}」`;
+    }
+
+    const probs = r.probs || {};
+    let topKey = r.emotion;
+    let topVal = -1;
+    for (const c of VE_CLASSES) {
+      const p = Number(probs[c.key] || 0);
+      if (p > topVal) { topVal = p; topKey = c.key; }
+    }
+    for (const c of VE_CLASSES) {
+      const p = Math.max(0, Math.min(1, Number(probs[c.key] || 0)));
+      const bar = document.getElementById("veBar_" + c.key);
+      const pct = document.getElementById("vePct_" + c.key);
+      const row = document.getElementById("veRow_" + c.key);
+      const isTop = (c.key === topKey && topVal > 0);
+      if (bar) {
+        bar.style.width = `${(p * 100).toFixed(1)}%`;
+        bar.style.background = isTop ? c.color : "#4c5668";
+      }
+      if (pct) pct.textContent = `${(p * 100).toFixed(1)}%`;
+      if (row) row.classList.toggle("top", isTop);
+    }
+  }
+}
+
+async function saveVoiceEmotionCfg(patch) {
+  const res = await doPost("/api/v1/voice_emotion/config", patch, "声音情绪配置");
+  if (res && (res.voice_emotion || res.engine)) {
+    renderVoiceEmotion(res.voice_emotion || res);
+  }
+}
+
+function toggleVeFlag(flag) {
+  const nextVal = !veState[flag];
+  veState[flag] = nextVal;
+  saveVoiceEmotionCfg({[flag]: nextVal});
+}
+
+async function runEmotionDemo(sample) {
+  const label = (VE_MAP[sample] && VE_MAP[sample].zh) || sample;
+  toast(`正在分析真声样本：${label}...`);
+  const res = await doPost("/api/v1/voice_emotion/demo", {sample, speak: veState.speak_reply}, `情绪样本:${label}`);
+  if (res && res.voice_emotion) renderVoiceEmotion(res.voice_emotion);
+  else if (res && (res.result || res.last_result)) renderVoiceEmotion({last_result: res.result || res.last_result});
+}
+
+async function runBoardMicEmotion() {
+  if (veBoardBusy) return;
+  veBoardBusy = true;
+  const btn = document.getElementById("veBoardMicBtn");
+  const st = document.getElementById("veMicStatus");
+  if (btn) { btn.disabled = true; btn.textContent = "松果麦录 3 秒感知中..."; }
+  if (st) st.textContent = "正在通过松果板载麦克风采集 3.0s 音频...";
+  try {
+    const res = await doPost("/api/v1/voice_emotion/mic_scan", {duration_sec: 3.0, speak: veState.speak_reply}, "松果麦感知");
+    if (res && res.voice_emotion) renderVoiceEmotion(res.voice_emotion);
+    else if (res && (res.result || res.last_result)) renderVoiceEmotion({last_result: res.result || res.last_result});
+    if (st) st.textContent = "松果麦 3.0s 感知完成";
+  } finally {
+    veBoardBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = "松果麦录 3 秒感知"; }
+  }
+}
+
+function veDownsampleTo16k(input, srcRate) {
+  if (!srcRate || srcRate === 16000) return input;
+  const ratio = srcRate / 16000;
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = input[idx] || 0;
+    const s1 = input[Math.min(idx + 1, input.length - 1)] || 0;
+    out[i] = s0 + (s1 - s0) * frac;
+  }
+  return out;
+}
+
+function veEncodeWav16k(samples) {
+  const len = samples.length;
+  const buf = new ArrayBuffer(44 + len * 2);
+  const view = new DataView(buf);
+  const putStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  putStr(0, "RIFF");
+  view.setUint32(4, 36 + len * 2, true);
+  putStr(8, "WAVE");
+  putStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true);
+  view.setUint32(28, 16000 * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  putStr(36, "data");
+  view.setUint32(40, len * 2, true);
+  let off = 44;
+  for (let i = 0; i < len; i++, off += 2) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Uint8Array(buf);
+}
+
+function veUint8ToBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function veSnapshotRing() {
+  if (veRingFilled < 19200) return null;
+  const out = new Float32Array(veRingFilled);
+  if (veRingFilled < VE_RING_CAP) {
+    out.set(veRing.subarray(0, veRingFilled));
+  } else {
+    const first = VE_RING_CAP - veRingPos;
+    out.set(veRing.subarray(veRingPos), 0);
+    out.set(veRing.subarray(0, veRingPos), first);
+  }
+  return out;
+}
+
+function stopBrowserMicEmotion(silent=false) {
+  veMicActive = false;
+  veMicInFlight = false;
+  if (veMicTimer) { clearInterval(veMicTimer); veMicTimer = null; }
+  if (veProcessor) { try { veProcessor.disconnect(); } catch (e) {} veProcessor = null; }
+  if (veZeroGain) { try { veZeroGain.disconnect(); } catch (e) {} veZeroGain = null; }
+  if (veMediaStream) { try { veMediaStream.getTracks().forEach(t => t.stop()); } catch (e) {} veMediaStream = null; }
+  if (veAudioCtx) { try { veAudioCtx.close(); } catch (e) {} veAudioCtx = null; }
+  const btn = document.getElementById("veBrowserMicBtn");
+  const st = document.getElementById("veMicStatus");
+  if (btn) { btn.textContent = "电脑/手机麦持续监听"; btn.className = ""; }
+  if (st && !silent) st.textContent = "已停止浏览器麦克风监听";
+}
+
+async function toggleBrowserMicEmotion() {
+  if (veMicActive) {
+    stopBrowserMicEmotion();
+    toast("已停止电脑/手机麦持续监听");
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("当前 HTTP 局域网环境浏览器禁用了本机麦，请直接使用「松果麦录 3 秒感知」（纯 HTTP 可用）", true);
+    const st = document.getElementById("veMicStatus");
+    if (st) st.textContent = "提示：HTTP 局域网无法调用浏览器麦，请点左侧「松果麦录 3 秒感知」";
+    return;
+  }
+  try {
+    veMediaStream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const AC = window.AudioContext || window.webkitAudioContext;
+    veAudioCtx = new AC();
+    if (veAudioCtx.state === "suspended") await veAudioCtx.resume();
+    const src = veAudioCtx.createMediaStreamSource(veMediaStream);
+    veProcessor = veAudioCtx.createScriptProcessor(4096, 1, 1);
+    veZeroGain = veAudioCtx.createGain();
+    veZeroGain.gain.value = 0;
+    veRing = new Float32Array(VE_RING_CAP);
+    veRingPos = 0;
+    veRingFilled = 0;
+
+    veProcessor.onaudioprocess = (ev) => {
+      if (!veMicActive) return;
+      const pcm16k = veDownsampleTo16k(ev.inputBuffer.getChannelData(0), veAudioCtx.sampleRate);
+      for (let i = 0; i < pcm16k.length; i++) {
+        veRing[veRingPos] = pcm16k[i];
+        veRingPos = (veRingPos + 1) % VE_RING_CAP;
+        if (veRingFilled < VE_RING_CAP) veRingFilled++;
+      }
+    };
+    src.connect(veProcessor);
+    veProcessor.connect(veZeroGain);
+    veZeroGain.connect(veAudioCtx.destination);
+
+    veMicActive = true;
+    const btn = document.getElementById("veBrowserMicBtn");
+    const st = document.getElementById("veMicStatus");
+    if (btn) { btn.textContent = "停止麦监听 (● LIVE)"; btn.className = "ok"; }
+    if (st) st.textContent = "持续监听中：16kHz 滚动 3.0s 窗口，每 2.2s 推送一次分析...";
+    toast("已开启浏览器麦克风持续情绪监听（每 2.2s 分析）");
+
+    veMicTimer = setInterval(async () => {
+      if (!veMicActive || veMicInFlight) return;
+      const snap = veSnapshotRing();
+      if (!snap) return;
+      veMicInFlight = true;
+      try {
+        const wavB64 = veUint8ToBase64(veEncodeWav16k(snap));
+        const res = await fetch("/api/v1/voice_emotion/analyze", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({wav_base64: wavB64, speak: veState.speak_reply})
+        });
+        const data = await res.json();
+        if (data && data.voice_emotion) renderVoiceEmotion(data.voice_emotion);
+        else if (data && (data.result || data.last_result)) renderVoiceEmotion({last_result: data.result || data.last_result});
+      } catch (e) {
+        // Keep streaming silently on transient hiccup
+      } finally {
+        veMicInFlight = false;
+      }
+    }, 2200);
+  } catch (e) {
+    stopBrowserMicEmotion(true);
+    toast("无法打开浏览器麦克风，请改用「松果麦录 3 秒感知」（纯 HTTP 免权限）", true);
+    const st = document.getElementById("veMicStatus");
+    if (st) st.textContent = "浏览器麦权限受限或非 HTTPS，请点左侧「松果麦录 3 秒感知」";
   }
 }
 

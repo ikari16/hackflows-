@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import json
 import logging
 import re
 import shutil
@@ -31,6 +32,8 @@ from robot_ai.brain.persona import (
 )
 from robot_ai.brain.reminders import ParkingReminderManager
 from robot_ai.brain.speech_providers import SpeechEngine, estimate_speech_duration_sec
+from robot_ai.brain.voice_emotion import VoiceEmotionDetector
+from robot_ai.brain.voice_emotion_schema import EMOTION_REACTIONS, VOICE_EMOTION_CLASSES
 from robot_ai.brain.weather import LiveWeatherService
 from robot_ai.config_loader import save_runtime_profile
 from robot_ai.pinecone.wake_words import WakeWordManager
@@ -170,6 +173,31 @@ class InteractionOrchestrator:
         self.last_weather: Optional[Dict[str, Any]] = None
         hazard_mode = str(cfg.get("hazard_vision", {}).get("engine_mode", "local_first"))
         self.hazard_detector = DistantHazardDetector(self.llm_engine, engine_mode=hazard_mode)
+
+        ve_cfg = cfg.get("voice_emotion", {})
+        self.voice_emotion_enabled: bool = bool(ve_cfg.get("enabled", True))
+        ve_engine = str(ve_cfg.get("engine", "edge")).strip().lower()
+        if ve_engine not in ("edge", "gx10", "auto"):
+            ve_engine = "edge"
+        self.voice_emotion_engine: str = ve_engine
+        self.voice_emotion_gx10_url: str = (
+            str(ve_cfg.get("gx10_url", "http://172.20.10.5:8088/v1/voice/emotion")).strip()
+            or "http://172.20.10.5:8088/v1/voice/emotion"
+        )
+        self.voice_emotion_speak_reply: bool = bool(ve_cfg.get("speak_reply", True))
+        self.voice_emotion_auto_react: bool = bool(ve_cfg.get("auto_react", True))
+        self.voice_emotion = VoiceEmotionDetector(
+            gx10_url=self.voice_emotion_gx10_url,
+            default_engine=self.voice_emotion_engine,
+        )
+        self._voice_emotion_busy: bool = False
+        self._voice_emotion_lock = threading.Lock()
+        self.voice_emotion_last_result: Optional[Dict[str, Any]] = None
+        self.voice_emotion_history: List[Dict[str, Any]] = []
+        self._tuanzi_reply_dir = base_root / "assets" / "edge_models" / "tuanzi_reply_audio"
+        self._voice_demo_dir = base_root / "assets" / "edge_models" / "voice_demo_samples"
+        self._tuanzi_reply_manifest: Dict[str, List[Dict[str, Any]]] = self._load_tuanzi_reply_manifest()
+        self._tuanzi_reply_counters: Dict[str, int] = {}
 
         self._lock = threading.RLock()
         self.state: RobotState = RobotState.IDLE
@@ -1010,6 +1038,456 @@ class InteractionOrchestrator:
         res["from_patrol"] = from_patrol
         return res
 
+    # ===== 1.5 7类声音情绪与声学感知引擎（松果本机 ONNX 离线 + GX10 GPU 协同） =====
+
+    def _load_tuanzi_reply_manifest(self) -> Dict[str, List[Dict[str, Any]]]:
+        manifest_path = self._tuanzi_reply_dir / "manifest.json"
+        if not manifest_path.exists():
+            return {}
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+        except Exception as exc:
+            logger.warning("读取团子声音情绪回应音频清单失败: %s", exc)
+        return {}
+
+    def _list_voice_demo_samples(self) -> List[Dict[str, Any]]:
+        manifest_path = self._voice_demo_dir / "manifest.json"
+        items: List[Dict[str, Any]] = []
+        if manifest_path.exists():
+            try:
+                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    for it in raw:
+                        if not isinstance(it, dict):
+                            continue
+                        emo = str(it.get("emotion", "")).strip()
+                        if not emo:
+                            continue
+                        info = EMOTION_REACTIONS.get(emo, {})
+                        items.append(
+                            {
+                                "emotion": emo,
+                                "zh_label": str(it.get("zh_label") or info.get("zh_label", emo)),
+                                "file": str(it.get("file") or f"{emo}.wav"),
+                                "tuanzi_state": str(info.get("tuanzi_state", "idle")),
+                            }
+                        )
+            except Exception as exc:
+                logger.warning("读取声音情绪演示样本清单失败: %s", exc)
+        if not items:
+            for emo in VOICE_EMOTION_CLASSES:
+                info = EMOTION_REACTIONS.get(emo, {})
+                items.append(
+                    {
+                        "emotion": emo,
+                        "zh_label": str(info.get("zh_label", emo)),
+                        "file": f"{emo}.wav",
+                        "tuanzi_state": str(info.get("tuanzi_state", "idle")),
+                    }
+                )
+        return items
+
+    def _build_voice_emotion_cfg_dict(self) -> Dict[str, Any]:
+        return {
+            "enabled": self.voice_emotion_enabled,
+            "engine": self.voice_emotion_engine,
+            "gx10_url": self.voice_emotion_gx10_url,
+            "speak_reply": self.voice_emotion_speak_reply,
+            "auto_react": self.voice_emotion_auto_react,
+        }
+
+    def _persist_runtime_profile(self) -> None:
+        providers_cfg = self.cfg.setdefault("ai_backends", {}).setdefault("providers", {})
+        save_runtime_profile(
+            self.cfg,
+            {
+                "account": self.account,
+                "ai_backends": {
+                    "active_provider": self.cfg["ai_backends"]["active_provider"],
+                    "providers": providers_cfg,
+                },
+                "navigation": self.cfg.get("navigation", {}),
+                "muse_agent": self.cfg.get("muse_agent", {}),
+                "hazard_vision": self.cfg.get(
+                    "hazard_vision", {"engine_mode": self.hazard_detector.engine_mode}
+                ),
+                "voice_emotion": self._build_voice_emotion_cfg_dict(),
+            },
+        )
+
+    def _trigger_wake_manual_action(self, action: str) -> None:
+        act = action.strip().lower()
+        if hasattr(self.wake_words, "trigger_manual_action"):
+            self.wake_words.trigger_manual_action(act)
+            return
+        with self.wake_words._lock:
+            self.wake_words.runtime["manual_action"] = act
+            self.wake_words.runtime["manual_action_seq"] = (
+                int(self.wake_words.runtime.get("manual_action_seq", 0)) + 1
+            )
+
+    def get_voice_emotion_status(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "enabled": self.voice_emotion_enabled,
+                "engine": self.voice_emotion_engine,
+                "gx10_url": self.voice_emotion_gx10_url,
+                "speak_reply": self.voice_emotion_speak_reply,
+                "auto_react": self.voice_emotion_auto_react,
+                "edge_ready": self.voice_emotion.edge_ready,
+                "busy": self._voice_emotion_busy,
+                "model_meta": self.voice_emotion.get_model_meta(),
+                "last_result": copy.deepcopy(self.voice_emotion_last_result),
+                "history": copy.deepcopy(self.voice_emotion_history[:8]),
+                "demo_samples": self._list_voice_demo_samples(),
+            }
+
+    def _apply_voice_emotion_patch_locked(self, patch: Dict[str, Any]) -> None:
+        if "enabled" in patch and patch["enabled"] is not None:
+            self.voice_emotion_enabled = bool(patch["enabled"])
+        if "engine" in patch and patch["engine"] is not None:
+            eng = str(patch["engine"]).strip().lower()
+            if eng in ("edge", "gx10", "auto"):
+                self.voice_emotion_engine = eng
+                self.voice_emotion.default_engine = eng
+        if "gx10_url" in patch and patch["gx10_url"] is not None:
+            url = str(patch["gx10_url"]).strip().rstrip("/")
+            if url:
+                self.voice_emotion_gx10_url = url
+                self.voice_emotion.gx10_url = url
+        if "speak_reply" in patch and patch["speak_reply"] is not None:
+            self.voice_emotion_speak_reply = bool(patch["speak_reply"])
+        if "auto_react" in patch and patch["auto_react"] is not None:
+            self.voice_emotion_auto_react = bool(patch["auto_react"])
+        self.cfg["voice_emotion"] = self._build_voice_emotion_cfg_dict()
+
+    def update_voice_emotion_config(
+        self, patch: Dict[str, Any], persist: bool = True
+    ) -> Dict[str, Any]:
+        with self._lock:
+            if isinstance(patch, dict):
+                self._apply_voice_emotion_patch_locked(patch)
+            if persist:
+                self._persist_runtime_profile()
+        return self.get_voice_emotion_status()
+
+    def _pick_tuanzi_reply_entry(self, emotion: str) -> Optional[Dict[str, Any]]:
+        items = self._tuanzi_reply_manifest.get(emotion) or []
+        if not items:
+            return None
+        with self._lock:
+            idx = self._tuanzi_reply_counters.get(emotion, 0)
+            entry = items[idx % len(items)]
+            self._tuanzi_reply_counters[emotion] = idx + 1
+        return dict(entry)
+
+    def _play_tuanzi_reply_wav(self, wav_path: Path, emotion: str) -> None:
+        """在松果板端通过 aplay 异步播报团子回应 WAV（使用 _alert_audio_lock，O5 实时语音活跃时跳过）."""
+        aplay = shutil.which("aplay")
+        if not aplay or not wav_path.exists():
+            return
+        try:
+            wk_rt = self.wake_words.get_state().get("runtime") or {}
+            if wk_rt.get("wake_status") in ("listening", "connecting"):
+                return
+        except Exception:
+            pass
+
+        def _worker() -> None:
+            if not self._alert_audio_lock.acquire(blocking=False):
+                return
+            try:
+                res = subprocess.run(
+                    [aplay, "-q", "-D", "plughw:0,1", str(wav_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10.0,
+                    check=False,
+                )
+                if res.returncode != 0:
+                    subprocess.run(
+                        [aplay, "-q", str(wav_path)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=10.0,
+                        check=False,
+                    )
+            except Exception as exc:
+                logger.warning("声音情绪团子语音回应播报异常 (%s): %s", emotion, exc)
+            finally:
+                self._alert_audio_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_voice_emotion_result(
+        self,
+        result: Dict[str, Any],
+        speak: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """应用 7 类声音情绪识别结果：严守路障 OBSTACLE 最高优先级 + 驱动表情/灯光/木鱼 + 播放团子语音回应."""
+        res = dict(result)
+        now_wall = time.time()
+        res.setdefault("timestamp", now_wall)
+        res.setdefault("time_str", time.strftime("%H:%M:%S", time.localtime(now_wall)))
+
+        emotion = str(res.get("emotion", "neutral_ambient")).strip().lower()
+        triggered = bool(res.get("triggered", False))
+        should_speak = self.voice_emotion_speak_reply if speak is None else bool(speak)
+
+        reply_entry = self._pick_tuanzi_reply_entry(emotion) if triggered else None
+        if reply_entry and reply_entry.get("text"):
+            res["reply_text"] = str(reply_entry["text"])
+            res["reply_audio_file"] = str(reply_entry.get("file", ""))
+
+        reply_text = str(res.get("reply_text") or "").strip()
+        zh_label = str(res.get("zh_label") or EMOTION_REACTIONS.get(emotion, {}).get("zh_label", emotion))
+        conf_pct = int(round(float(res.get("confidence", 0.0)) * 100.0))
+
+        with self._lock:
+            hazard_locked = self.active_hazard is not None
+            auto_react = self.voice_emotion_auto_react
+            if hazard_locked:
+                res["reaction_suppressed_by_hazard"] = True
+            self.voice_emotion_last_result = copy.deepcopy(res)
+            self.voice_emotion_history.insert(0, copy.deepcopy(res))
+            self.voice_emotion_history = self.voice_emotion_history[:8]
+
+        # 严守路障 OBSTACLE 最高优先级：路障警报激活期间绝不覆盖表情、灯光或状态！
+        if hazard_locked:
+            return res
+
+        if triggered and auto_react:
+            reaction_map: Dict[str, Dict[str, Any]] = {
+                "angry_stress": {
+                    "emotion": Emotion.MOKU.value,
+                    "actions": ["nod"],
+                    "light": {"mode": LightMode.BLINK.value, "color": [255, 160, 40], "brightness": 80, "period_ms": 420},
+                },
+                "tired_yawn": {
+                    "emotion": Emotion.DROWSY.value,
+                    "actions": ["shake_head"],
+                    "light": {"mode": LightMode.BLINK.value, "color": "#00E5FF", "brightness": 85, "period_ms": 300},
+                },
+                "happy": {
+                    "emotion": Emotion.HAPPY.value,
+                    "actions": ["happy_dance"],
+                    "light": {"mode": LightMode.SOLID.value, "color": [0, 200, 60], "brightness": 76},
+                },
+                "sad": {
+                    "emotion": Emotion.SAD.value,
+                    "actions": ["nod"],
+                    "light": {"mode": LightMode.BREATHE.value, "color": [0, 80, 220], "brightness": 66},
+                },
+                "surprised_alert": {
+                    "emotion": Emotion.SURPRISED.value,
+                    "actions": ["shake_head"],
+                    "light": {"mode": LightMode.BLINK.value, "color": [255, 40, 40], "brightness": 85, "period_ms": 280},
+                },
+                "confused_question": {
+                    "emotion": Emotion.CONFUSED.value,
+                    "actions": ["look_left"],
+                    "light": {"mode": LightMode.SOLID.value, "color": [255, 180, 0], "brightness": 74},
+                },
+            }
+            spec = reaction_map.get(emotion)
+            if spec is not None:
+                with self._lock:
+                    if emotion == "angry_stress":
+                        self.moku_mode_active = True
+                        self.moku_count += 1
+                        self._moku_expire_at = time.monotonic() + 180.0
+                    elif emotion in ("tired_yawn", "surprised_alert"):
+                        self.moku_mode_active = False
+                        self._moku_expire_at = 0.0
+
+                intent = LLMIntentOutput(
+                    reply=reply_text or f"检测到你的声音情绪：{zh_label}",
+                    emotion=spec["emotion"],
+                    actions=list(spec["actions"]),
+                    light=dict(spec["light"]),
+                    expect_followup=False,
+                    source=f"voice_emotion:{emotion}",
+                )
+                self._dispatch_intent(
+                    intent,
+                    user_text=f"[声音情绪感知: {zh_label} {conf_pct}%]",
+                    synthesize_audio=False,
+                    journal_category="voice_emotion",
+                )
+
+        if triggered and should_speak and reply_entry and reply_entry.get("file"):
+            self._play_tuanzi_reply_wav(self._tuanzi_reply_dir / str(reply_entry["file"]), emotion)
+
+        return res
+
+    def _format_voice_emotion_error(self, exc: Exception, engine: Optional[str]) -> Dict[str, Any]:
+        msg = str(exc)
+        eff_eng = (engine or self.voice_emotion_engine or "edge").strip().lower()
+        if (not self.voice_emotion.edge_ready) and (
+            "edge_onnx_unavailable_on_host" in msg or eff_eng in ("edge", "auto")
+        ):
+            err_code = "edge_onnx_unavailable_on_host"
+        else:
+            err_code = msg or "voice_emotion_inference_failed"
+        return {
+            "ok": False,
+            "error": err_code,
+            "detail": msg,
+            "voice_emotion": self.get_voice_emotion_status(),
+            "ui_state": self.ui_frame.to_dict(),
+        }
+
+    def run_voice_emotion_demo(
+        self,
+        sample: str = "angry_stress",
+        engine: Optional[str] = None,
+        speak: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        clean = Path(str(sample or "angry_stress").strip()).name
+        if clean.endswith(".wav"):
+            clean = clean[:-4]
+        wav_path = self._voice_demo_dir / f"{clean}.wav"
+        if not wav_path.exists():
+            return {
+                "ok": False,
+                "error": f"demo_sample_not_found:{clean}",
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        if not self._voice_emotion_lock.acquire(blocking=False):
+            return {
+                "ok": False,
+                "error": "voice_emotion_busy",
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        with self._lock:
+            self._voice_emotion_busy = True
+        try:
+            raw_res = self.voice_emotion.predict_file(
+                wav_path, engine=engine or self.voice_emotion_engine
+            )
+            raw_res["source"] = f"demo:{clean}"
+            applied = self._apply_voice_emotion_result(raw_res, speak=speak)
+            return {
+                "ok": True,
+                "result": applied,
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        except Exception as exc:
+            logger.warning("声音情绪演示样本推理失败 (%s): %s", clean, exc)
+            return self._format_voice_emotion_error(exc, engine)
+        finally:
+            with self._lock:
+                self._voice_emotion_busy = False
+            self._voice_emotion_lock.release()
+
+    def run_voice_emotion_board_mic(
+        self,
+        duration_sec: float = 3.0,
+        engine: Optional[str] = None,
+        speak: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        dur = max(1.0, min(8.0, float(duration_sec)))
+        if not self._voice_emotion_lock.acquire(blocking=False):
+            return {
+                "ok": False,
+                "error": "voice_emotion_busy",
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        with self._lock:
+            self._voice_emotion_busy = True
+        self._trigger_wake_manual_action("pause_kws")
+        try:
+            # 等待 starcone_voice_manager 彻底停止 KWS 并释放 ALSA 录音句柄（最多 2.6 秒）
+            deadline = time.monotonic() + 2.6
+            while time.monotonic() < deadline:
+                rt = (self.wake_words.get_state().get("runtime") or {})
+                if rt.get("wake_status") == "mic_busy":
+                    time.sleep(0.25)
+                    break
+                time.sleep(0.1)
+            else:
+                time.sleep(0.2)
+
+            try:
+                raw_res = self.voice_emotion.record_mic_and_predict(
+                    duration_sec=dur,
+                    engine=engine or self.voice_emotion_engine,
+                )
+            except Exception as first_exc:
+                if "busy" in str(first_exc).lower():
+                    time.sleep(0.6)
+                    raw_res = self.voice_emotion.record_mic_and_predict(
+                        duration_sec=dur,
+                        engine=engine or self.voice_emotion_engine,
+                    )
+                else:
+                    raise
+            raw_res["source"] = "board_mic"
+            applied = self._apply_voice_emotion_result(raw_res, speak=speak)
+            return {
+                "ok": True,
+                "result": applied,
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        except Exception as exc:
+            logger.warning("板端麦克风声音情绪检测失败: %s", exc)
+            return self._format_voice_emotion_error(exc, engine)
+        finally:
+            self._trigger_wake_manual_action("resume_kws")
+            with self._lock:
+                self._voice_emotion_busy = False
+            self._voice_emotion_lock.release()
+
+    def analyze_voice_emotion_wav(
+        self,
+        wav_bytes: bytes,
+        engine: Optional[str] = None,
+        speak: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        if not wav_bytes:
+            return {
+                "ok": False,
+                "error": "empty_wav_bytes",
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        if not self._voice_emotion_lock.acquire(blocking=False):
+            return {
+                "ok": False,
+                "error": "voice_emotion_busy",
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        with self._lock:
+            self._voice_emotion_busy = True
+        try:
+            raw_res = self.voice_emotion.predict_wav_bytes(
+                wav_bytes, engine=engine or self.voice_emotion_engine
+            )
+            raw_res["source"] = "upload"
+            applied = self._apply_voice_emotion_result(raw_res, speak=speak)
+            return {
+                "ok": True,
+                "result": applied,
+                "voice_emotion": self.get_voice_emotion_status(),
+                "ui_state": self.ui_frame.to_dict(),
+            }
+        except Exception as exc:
+            logger.warning("上传 WAV 声音情绪分析失败: %s", exc)
+            return self._format_voice_emotion_error(exc, engine)
+        finally:
+            with self._lock:
+                self._voice_emotion_busy = False
+            self._voice_emotion_lock.release()
+
     # ===== 2. 燃油车熄火下车防遗忘自动播报 =====
 
     def handle_engine_off(
@@ -1701,6 +2179,7 @@ class InteractionOrchestrator:
                 "reminders": self.reminders.get_state(),
                 "wake_words": self.wake_words.get_state(),
                 "hazard_vision": self.hazard_detector.get_status(),
+                "voice_emotion": self.get_voice_emotion_status(),
             }
 
     def update_settings(self, patch: Dict[str, Any], persist: bool = True) -> Dict[str, Any]:
@@ -1753,24 +2232,16 @@ class InteractionOrchestrator:
                     mode = self.hazard_detector.set_engine_mode(str(hz_patch["engine_mode"]))
                     hz_cfg["engine_mode"] = mode
 
+            ve_patch = patch.get("voice_emotion")
+            if isinstance(ve_patch, dict):
+                self._apply_voice_emotion_patch_locked(ve_patch)
+
             self.llm_engine.reload(self.cfg)
             self.ui_frame.active_provider = self.llm_engine.active_provider
             self.ui_frame.active_provider_label = self.llm_engine.get_active_label()
 
             if persist:
-                save_runtime_profile(
-                    self.cfg,
-                    {
-                        "account": self.account,
-                        "ai_backends": {
-                            "active_provider": self.cfg["ai_backends"]["active_provider"],
-                            "providers": providers_cfg,
-                        },
-                        "navigation": self.cfg.get("navigation", {}),
-                        "muse_agent": self.cfg.get("muse_agent", {}),
-                        "hazard_vision": self.cfg.get("hazard_vision", {"engine_mode": self.hazard_detector.engine_mode}),
-                    },
-                )
+                self._persist_runtime_profile()
 
             return self.get_settings_payload()
 
@@ -1867,6 +2338,7 @@ class InteractionOrchestrator:
                 "active_mode": self.active_mode,
                 "patrol": self.get_hazard_patrol_state(),
                 "dashcam": self.dashcam.get_state(),
+                "voice_emotion": self.get_voice_emotion_status(),
                 "camera_available": self.camera_capture_fn is not None,
                 "last_esp32_frame": (
                     self.last_esp32_frame.to_dict() if self.last_esp32_frame else None

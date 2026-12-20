@@ -187,6 +187,13 @@
     "enabled": false,
     "interval_sec": 2.0
   },
+  "voice_emotion": {
+    "enabled": true,
+    "engine": "edge",
+    "gx10_url": "http://172.20.10.5:8088/v1/voice/emotion",
+    "speak_reply": true,
+    "auto_react": true
+  },
   "audio": {
     "sample_rate": 16000,
     "channels": 1,

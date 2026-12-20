@@ -24,9 +24,12 @@ cache/
 **/cache/
 *.wav
 !ai_interaction_system/assets/voice_alerts/*.wav
+!ai_interaction_system/assets/edge_models/tuanzi_reply_audio/*.wav
+!ai_interaction_system/assets/edge_models/voice_demo_samples/*.wav
 *.mp3
 *.onnx
 !ai_interaction_system/assets/edge_models/hazard_edge_v1.onnx
+!ai_interaction_system/assets/edge_models/voice_emotion_edge_v1.onnx
 *.bin
 *.safetensors
 

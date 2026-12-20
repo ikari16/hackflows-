@@ -1,0 +1,86 @@
+{
+  "happy": [
+    {
+      "file": "happy_0.wav",
+      "text": "听你声音这么开心，我也跟着高兴起来啦！一路好心情！"
+    },
+    {
+      "file": "happy_1.wav",
+      "text": "哇，今天心情不错呀！团子陪你开开心心一路顺风！"
+    },
+    {
+      "file": "happy_2.wav",
+      "text": "哈哈，听到你笑我就放心了，注意看路保持好心情哦！"
+    }
+  ],
+  "angry_stress": [
+    {
+      "file": "angry_stress_0.wav",
+      "text": "消消气消消气，我陪你敲木鱼积功德，不跟前车置气！"
+    },
+    {
+      "file": "angry_stress_1.wav",
+      "text": "深呼吸一下，安全第一，团子帮你把烦心事都敲走！"
+    },
+    {
+      "file": "angry_stress_2.wav",
+      "text": "别上火别上火，慢一点稳一点，平平安安到家最重要！"
+    }
+  ],
+  "sad": [
+    {
+      "file": "sad_0.wav",
+      "text": "听起来有点累、不太开心，我一直陪着你，别给自己太大压力。"
+    },
+    {
+      "file": "sad_1.wav",
+      "text": "辛苦啦，要不要放首舒缓的音乐，我安静陪你开一段？"
+    },
+    {
+      "file": "sad_2.wav",
+      "text": "抱抱你，不管遇到什么事，先平平安安开回家歇一歇吧。"
+    }
+  ],
+  "tired_yawn": [
+    {
+      "file": "tired_yawn_0.wav",
+      "text": "听到你有点犯困啦！打起精神，要不要我帮你找最近的服务区歇十分钟？"
+    },
+    {
+      "file": "tired_yawn_1.wav",
+      "text": "困意上来了可别硬撑，开一点车窗吹吹风，安全第一！"
+    },
+    {
+      "file": "tired_yawn_2.wav",
+      "text": "精神提起来！团子给你亮提神灯，坚持不住一定要靠边休息哦！"
+    }
+  ],
+  "surprised_alert": [
+    {
+      "file": "surprised_alert_0.wav",
+      "text": "小心！发生什么情况了？稳住方向盘，注意观察周围！"
+    },
+    {
+      "file": "surprised_alert_1.wav",
+      "text": "吓我一跳！注意保持车距，减速慢行看清前方！"
+    },
+    {
+      "file": "surprised_alert_2.wav",
+      "text": "警惕！听到异常动静了，请务必注意行车安全！"
+    }
+  ],
+  "confused_question": [
+    {
+      "file": "confused_question_0.wav",
+      "text": "怎么啦？听你语气有点疑惑，直接问我就好！"
+    },
+    {
+      "file": "confused_question_1.wav",
+      "text": "嗯？是不是在找路或者有什么不确定？需要我帮你查一下吗？"
+    },
+    {
+      "file": "confused_question_2.wav",
+      "text": "别着急，有什么问题随时告诉我，团子帮你看看！"
+    }
+  ]
+}

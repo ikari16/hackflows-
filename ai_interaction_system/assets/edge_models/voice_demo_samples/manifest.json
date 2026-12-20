@@ -1,0 +1,51 @@
+[
+  {
+    "emotion": "happy",
+    "zh_label": "开心愉悦",
+    "file": "happy.wav",
+    "source": "casia_zh_real",
+    "val_prob": 0.9163
+  },
+  {
+    "emotion": "angry_stress",
+    "zh_label": "烦躁路怒",
+    "file": "angry_stress.wav",
+    "source": "casia_zh_real",
+    "val_prob": 0.9512
+  },
+  {
+    "emotion": "sad",
+    "zh_label": "低落叹气",
+    "file": "sad.wav",
+    "source": "casia_zh_real",
+    "val_prob": 0.9242
+  },
+  {
+    "emotion": "tired_yawn",
+    "zh_label": "困倦哈欠",
+    "file": "tired_yawn.wav",
+    "source": "zh_driving_prosodic",
+    "val_prob": 0.8296
+  },
+  {
+    "emotion": "surprised_alert",
+    "zh_label": "惊呼预警",
+    "file": "surprised_alert.wav",
+    "source": "casia_zh_real",
+    "val_prob": 0.9277
+  },
+  {
+    "emotion": "confused_question",
+    "zh_label": "疑惑提问",
+    "file": "confused_question.wav",
+    "source": "zh_driving_prosodic",
+    "val_prob": 0.9711
+  },
+  {
+    "emotion": "neutral_ambient",
+    "zh_label": "平静待机",
+    "file": "neutral_ambient.wav",
+    "source": "casia_zh_real",
+    "val_prob": 0.9736
+  }
+]

@@ -1,0 +1,35 @@
+{
+  "total": 3742,
+  "train": 3057,
+  "val": 685,
+  "noise_bank": 320,
+  "train_by_class": {
+    "neutral_ambient": 617,
+    "sad": 380,
+    "surprised_alert": 796,
+    "happy": 412,
+    "tired_yawn": 204,
+    "angry_stress": 540,
+    "confused_question": 108
+  },
+  "val_by_class": {
+    "neutral_ambient": 141,
+    "surprised_alert": 184,
+    "happy": 96,
+    "confused_question": 16,
+    "angry_stress": 120,
+    "sad": 88,
+    "tired_yawn": 40
+  },
+  "by_source": {
+    "casia_zh_real": 1200,
+    "ravdess_real": 1440,
+    "esc50_ambient_real": 154,
+    "esc50_real": 280,
+    "cabin_quiet_synth": 40,
+    "zh_driving_prosodic": 628
+  },
+  "real_human_train": 2509,
+  "real_human_val": 565,
+  "elapsed_sec": 85.6
+}

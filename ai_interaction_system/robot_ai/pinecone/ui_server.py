@@ -460,8 +460,45 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <div class="card" style="border-color:rgba(126,227,255,0.28);">
+    <h2>4. 声音情绪实时感知引擎（7 类车载情绪 · 8.49MB 端侧离线 ONNX）</h2>
+    <div id="veLocalBadge" style="font-size:12.5px;color:#7CFFBF;margin-bottom:10px;">正在检测端侧语音情绪 ONNX 模型状态...</div>
+    <div class="grid">
+      <div>
+        <label>声音情绪推理引擎</label>
+        <select id="veEngine">
+          <option value="edge">松果本机离线 ONNX 优先（8.49MB · 断网可用）</option>
+          <option value="gx10">华硕 GX10 WavLM GPU（局域网超算高精度）</option>
+          <option value="auto">自动协同（GX10 优先 · 离线 ONNX 自动兜底）</option>
+        </select>
+      </div>
+      <div>
+        <label>华硕 GX10 语音情绪服务地址</label>
+        <input id="veGx10Url" placeholder="http://172.20.10.5:8088/v1/voice/emotion" />
+      </div>
+    </div>
+    <div class="chip-row" style="margin-top:10px;">
+      <label class="chip" style="margin:0;cursor:pointer;color:#EAF4FF;">
+        <input type="checkbox" id="veEnabled" style="width:auto;" checked />
+        <span>启用声音情绪感知</span>
+      </label>
+      <label class="chip" style="margin:0;cursor:pointer;color:#EAF4FF;">
+        <input type="checkbox" id="veAutoReact" style="width:auto;" checked />
+        <span>自动联动团子表情与木鱼/提神灯</span>
+      </label>
+      <label class="chip" style="margin:0;cursor:pointer;color:#EAF4FF;">
+        <input type="checkbox" id="veSpeakReply" style="width:auto;" checked />
+        <span>松果喇叭自动播报团子温暖回应</span>
+      </label>
+    </div>
+    <div class="btn-row">
+      <button class="primary" onclick="saveVoiceEmotionSettings()">保存声音情绪配置</button>
+      <button onclick="testVoiceEmotionDemo('angry_stress')">🎙 快速实测：烦躁路怒 → 木鱼安抚</button>
+    </div>
+  </div>
+
   <div class="card">
-    <h2>4. 车主账号与优先大模型（默认松果内置 MiniCPM 优先，热切换不重启）</h2>
+    <h2>5. 车主账号与优先大模型（默认松果内置 MiniCPM 优先，热切换不重启）</h2>
     <div class="grid">
       <div><label>车主账号</label><input id="username" /></div>
       <div><label>绑定车型</label><input id="carModel" /></div>
@@ -471,12 +508,12 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <h2>5. 可选模型商 API 接入（松果内置 / 华硕 GX10 私有大脑 / 通义 / DeepSeek / 豆包 / 智谱）</h2>
+    <h2>6. 可选模型商 API 接入（松果内置 / 华硕 GX10 私有大脑 / 通义 / DeepSeek / 豆包 / 智谱）</h2>
     <div id="providersList">加载中...</div>
   </div>
 
   <div class="card" style="border-color:rgba(230,74,78,0.4);">
-    <h2 style="color:#FF9494;">6. 退出星果副驾 · 返回松果 CAM 默认开机桌面</h2>
+    <h2 style="color:#FF9494;">7. 退出星果副驾 · 返回松果 CAM 默认开机桌面</h2>
     <p style="font-size:13px;color:#9BB3CE;margin:0 0 12px 0;">
       点击下方按钮将安全关闭星果副驾全部后台服务并释放屏幕、摄像头与麦克风，约 2 秒后回到松果原厂开机桌面（之后点桌面「星果副驾」或「O5 Harness」即可再次进入）。
     </p>
@@ -553,6 +590,9 @@ async function loadAll() {
         badge.textContent = "⚠️ 尚未检测到松果本机内嵌路障模型（assets/edge_models/hazard_edge_v1.onnx），当前将尝试联网 VLM";
       }
     }
+  }
+  if (settingsData.voice_emotion) {
+    renderVoiceEmotionSettings(settingsData.voice_emotion);
   }
 
   const sel = document.getElementById("activeProvider");
@@ -668,6 +708,80 @@ async function testHazardScanNow() {
     showToast(`实测完成：${hr.label_zh || hr.hazard} (${hr.latency_ms || 0}ms · ${hr.engine || "unknown"})`);
   } catch (e) {
     showToast("扫描失败：" + e, true);
+  }
+}
+function renderVoiceEmotionSettings(ve) {
+  if (!ve) return;
+  const eng = document.getElementById("veEngine");
+  if (eng && ve.engine) eng.value = ve.engine;
+  const gx = document.getElementById("veGx10Url");
+  if (gx && ve.gx10_url !== undefined) gx.value = ve.gx10_url || "";
+  const en = document.getElementById("veEnabled");
+  if (en && ve.enabled !== undefined) en.checked = Boolean(ve.enabled);
+  const ar = document.getElementById("veAutoReact");
+  if (ar && ve.auto_react !== undefined) ar.checked = Boolean(ve.auto_react);
+  const sp = document.getElementById("veSpeakReply");
+  if (sp && ve.speak_reply !== undefined) sp.checked = Boolean(ve.speak_reply);
+  const badge = document.getElementById("veLocalBadge");
+  if (badge) {
+    const mm = ve.model_meta || {};
+    if (ve.edge_ready) {
+      const sz = mm.size_mb ? `${Number(mm.size_mb).toFixed(2)} MB` : "8.49 MB";
+      const acc = mm.accuracy ? ` · ${(Number(mm.accuracy) * 100).toFixed(1)}% acc` : " · 76.3% acc";
+      const ms = mm.avg_ms ? ` · ~${Math.round(Number(mm.avg_ms))}ms offline` : " · ~313ms offline";
+      badge.style.color = "#7CFFBF";
+      badge.textContent = `✅ 端侧离线 ONNX 就绪：${mm.model_file || "voice_emotion_edge_v1.onnx"} (${sz}${acc}${ms})`;
+    } else {
+      badge.style.color = "#FFD166";
+      badge.textContent = "⚠️ 尚未检测到端侧语音情绪 ONNX 模型（voice_emotion_edge_v1.onnx），可切换 GX10 或检查模型路径";
+    }
+  }
+}
+async function saveVoiceEmotionSettings() {
+  try {
+    const payload = {
+      enabled: document.getElementById("veEnabled").checked,
+      engine: document.getElementById("veEngine").value,
+      gx10_url: document.getElementById("veGx10Url").value.trim(),
+      auto_react: document.getElementById("veAutoReact").checked,
+      speak_reply: document.getElementById("veSpeakReply").checked,
+    };
+    const res = await (await fetch("/api/v1/voice_emotion/config", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    })).json();
+    if (res && res.ok === false) {
+      showToast("保存失败：" + (res.error || "未知错误"), true);
+      return;
+    }
+    if (res && (res.voice_emotion || res.engine)) {
+      renderVoiceEmotionSettings(res.voice_emotion || res);
+    }
+    showToast(`声音情绪配置已保存（引擎: ${payload.engine}）！`);
+    loadAll();
+  } catch (e) {
+    showToast("保存声音情绪配置失败：" + e, true);
+  }
+}
+async function testVoiceEmotionDemo(sample) {
+  showToast(`正在使用真声样本 [${sample}] 测试声音情绪感知...`);
+  try {
+    const speak = document.getElementById("veSpeakReply") ? document.getElementById("veSpeakReply").checked : true;
+    const res = await (await fetch("/api/v1/voice_emotion/demo", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({sample: sample || "angry_stress", speak})
+    })).json();
+    const r = (res && (res.result || res.last_result)) || res || {};
+    if (res && res.ok === false) {
+      showToast("测试失败：" + (res.error || "未知错误"), true);
+      return;
+    }
+    const pct = r.confidence !== undefined ? `${(Number(r.confidence) * 100).toFixed(0)}%` : "";
+    const ms = r.latency_ms !== undefined ? ` · ${Math.round(Number(r.latency_ms))}ms` : "";
+    const rep = r.reply_text ? ` — 「${r.reply_text}」` : "";
+    showToast(`识别完成：${r.zh_label || r.emotion || sample} ${pct}${ms}${rep}`);
+  } catch (e) {
+    showToast("声音情绪测试失败：" + e, true);
   }
 }
 async function saveAccount() {
