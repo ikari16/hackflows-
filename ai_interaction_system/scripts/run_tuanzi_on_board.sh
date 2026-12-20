@@ -72,7 +72,7 @@ amixer -c 0 sset 'TX LEFT DIG GAIN' 34 >/dev/null 2>&1 || true
 amixer -c 0 sset 'TX RIGHT DIG GAIN' 34 >/dev/null 2>&1 || true
 
 echo "[3/5] 启动最新 StarCone 伴侣服务（8080 唤醒词/工具网关 + 8090 网页设置与四皮肤屏）..."
-nohup python3 "${STAR_DIR}/scripts/start_car_node.py" --harness-companion --esp32 native > /tmp/starcone.log 2>&1 < /dev/null &
+nohup python3 "${STAR_DIR}/scripts/start_car_node.py" --harness-companion --esp32 native > /tmp/starcone.log 2>&1 < /dev/null 9>&- &
 # 分阶段启动：等 8080 /health 就绪（最多 15s）再起屏幕与语音，避免多个 Python 同时加载峰值叠加
 for _i in $(seq 1 30); do
   if curl -fsS -m 1 -o /dev/null http://127.0.0.1:8080/health 2>/dev/null \
@@ -84,7 +84,7 @@ done
 log_mem "after-car-node"
 
 echo "[4/5] 点亮松果 2.4 寸全中文触屏控制台 (团子 / 灭霸 / 奶蛙 / 塔菲)..."
-nohup python3 "${STAR_DIR}/scripts/pineacam_face_display.py" > /tmp/face_display.log 2>&1 < /dev/null &
+nohup python3 "${STAR_DIR}/scripts/pineacam_face_display.py" > /tmp/face_display.log 2>&1 < /dev/null 9>&- &
 sleep 2
 log_mem "after-face-display"
 
@@ -100,7 +100,7 @@ if [ "$(mem_avail_mb)" -lt 60 ]; then
 fi
 
 echo "[5/5] 启动板端 NPU 自定义语音唤醒词调度器（默认唤醒词「团子」，命中即无缝接通 O5 实时语音）..."
-nohup python3 "${STAR_DIR}/scripts/starcone_voice_manager.py" > /tmp/voice_manager.log 2>&1 < /dev/null &
+nohup python3 "${STAR_DIR}/scripts/starcone_voice_manager.py" > /tmp/voice_manager.log 2>&1 < /dev/null 9>&- &
 sleep 4
 log_mem "after-voice-manager"
 

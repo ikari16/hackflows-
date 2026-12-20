@@ -59,9 +59,15 @@ def _touch_lock() -> None:
 
 
 def _car_node_healthy() -> bool:
+    """仅当 2.4 寸物理屏进程已在运行时才跳过，避免 8080 存活但无屏幕时误跳过闪退."""
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=0.6) as r:
-            return int(getattr(r, "status", 200)) == 200
+        res = subprocess.run(
+            ["pgrep", "-f", "[p]ineacam_face_display.py"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return res.returncode == 0
     except Exception:
         return False
 
