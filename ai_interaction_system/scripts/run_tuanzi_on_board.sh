@@ -24,8 +24,8 @@ pkill -f "[p]ineacam_face_display.py" 2>/dev/null || true
 pkill -f "[s]tart_car_node.py" 2>/dev/null || true
 sleep 1.5
 
-echo "[2/5] 生成高清晰音量(92)+防自打断的 /root/o5_config.json（注入 8 个车载与四皮肤工具）..."
-python3 "${STAR_DIR}/scripts/setup_pineacam_o5.py" --volume 92 --input-volume 68
+echo "[2/5] 生成防吞字(gateTailMs=1150/duck=0)的 /root/o5_config.json 与无头配置（注入 8 个车载与四皮肤工具）..."
+python3 "${STAR_DIR}/scripts/setup_pineacam_o5.py" --volume 82 --input-volume 64
 amixer -c 0 sset 'DAC MUTE' off >/dev/null 2>&1 || true
 amixer -c 0 sset 'TX LEFT ANA GAIN' 49 >/dev/null 2>&1 || true
 amixer -c 0 sset 'TX RIGHT ANA GAIN' 49 >/dev/null 2>&1 || true

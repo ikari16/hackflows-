@@ -57,11 +57,12 @@ def generate_o5_config(
     # 关闭远场自动增益(nearAgc)，避免展厅/车厢把远处闲聊声放大触发误唤醒
     audio["nearAgc"] = False
     if anti_self_interrupt:
-        # 防止板端扬声器残余回声/环境底噪在播报中途触发 [打断] 清空播报缓冲
+        # 彻底杜绝播报尾音被自身回声触发 [打断] 吞掉最后几个字：
+        # swref 硬件播放管道固有延迟约 641ms + ALSA 缓冲 ~250ms，因此 gateTailMs 必须 >= 1150ms
         audio["micGateWhilePlaying"] = True
         audio["residualEchoGuard"] = True
-        audio["gateTailMs"] = 420
-        audio["micDuckWhilePlaying"] = 0.08
+        audio["gateTailMs"] = 1150
+        audio["micDuckWhilePlaying"] = 0.0
 
     if enable_background:
         mem = cfg.setdefault("foregroundMemory", {})
