@@ -475,6 +475,16 @@ SETTINGS_HTML = r"""<!DOCTYPE html>
     <div id="providersList">加载中...</div>
   </div>
 
+  <div class="card" style="border-color:rgba(230,74,78,0.4);">
+    <h2 style="color:#FF9494;">6. 退出星果副驾 · 返回松果 CAM 默认开机桌面</h2>
+    <p style="font-size:13px;color:#9BB3CE;margin:0 0 12px 0;">
+      点击下方按钮将安全关闭星果副驾全部后台服务并释放屏幕、摄像头与麦克风，约 2 秒后回到松果原厂开机桌面（之后点桌面「星果副驾」或「O5 Harness」即可再次进入）。
+    </p>
+    <div class="btn-row">
+      <button style="background:#8F1D24;color:#FFF;border:1px solid #E64A4E;" onclick="exitToLauncher()">退出星果副驾，返回原厂开机桌面</button>
+    </div>
+  </div>
+
 <script>
 let settingsData = null;
 
@@ -485,6 +495,20 @@ function showToast(msg, isErr=false) {
   el.style.color = isErr ? "#FF9494" : "#7CFFBF";
   el.style.display = "block";
   setTimeout(() => { el.style.display = "none"; }, 3200);
+}
+
+async function exitToLauncher() {
+  if (!confirm("确认退出星果副驾并返回松果默认开机桌面？")) return;
+  try {
+    const r = await (await fetch("/api/v1/system/exit_to_launcher", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    })).json();
+    showToast(r.message || "正在返回松果原厂开机桌面...");
+  } catch (e) {
+    showToast("已发送退出指令，松果正在返回原厂桌面");
+  }
 }
 
 function renderReminders(r) {

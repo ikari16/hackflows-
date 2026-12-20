@@ -612,6 +612,60 @@ class GX10BrainServer:
                     self._send_json({"ok": True, "volume": vol})
                     return
 
+                if path == "/api/v1/system/exit_to_launcher":
+                    restore_sh = Path("/root/starcone/scripts/restore_launcher.sh")
+                    if not restore_sh.exists():
+                        self._send_json(
+                            {
+                                "ok": True,
+                                "simulated": True,
+                                "message": "当前非松果板端环境（模拟返回原厂桌面）",
+                            }
+                        )
+                        return
+
+                    def _trigger_restore() -> None:
+                        import shutil
+                        import time as _t
+
+                        _t.sleep(0.35)
+                        sd = shutil.which("systemd-run")
+                        if sd:
+                            subprocess.run(
+                                [
+                                    sd,
+                                    "--no-block",
+                                    "--collect",
+                                    "-p",
+                                    "KillMode=none",
+                                    f"--unit=starcone-exit-{int(_t.time())}",
+                                    "/bin/bash",
+                                    str(restore_sh),
+                                ],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                check=False,
+                            )
+                        else:
+                            subprocess.Popen(
+                                ["/bin/bash", str(restore_sh)],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL,
+                                start_new_session=True,
+                                close_fds=True,
+                            )
+
+                    threading.Thread(target=_trigger_restore, daemon=True).start()
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "simulated": False,
+                            "message": "正在退出星果副驾，约 2 秒后恢复松果原厂开机桌面...",
+                        }
+                    )
+                    return
+
                 if path == "/api/v1/settings":
                     persist = bool(body.get("persist", True))
                     self._send_json(orch.update_settings(body, persist=persist))

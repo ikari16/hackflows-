@@ -952,11 +952,34 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
             pass
         if _exit_to_launcher:
             try:
-                subprocess.run(["pkill", "-f", "[s]tarcone_voice_manager.py"], check=False)
-                subprocess.run(["pkill", "-f", "[s]tarcone_kws_worker.py"], check=False)
-                subprocess.run(["pkill", "-x", "o5-harness-rs"], check=False)
-                subprocess.run(["pkill", "-f", "[f]eeder_camera.py"], check=False)
-                subprocess.run(["systemctl", "start", "launcher.service"], check=False)
+                import shutil
+                restore_sh = "/root/starcone/scripts/restore_launcher.sh"
+                systemd_run = shutil.which("systemd-run")
+                if systemd_run and Path(restore_sh).exists():
+                    subprocess.run(
+                        [
+                            systemd_run,
+                            "--no-block",
+                            "--collect",
+                            "-p",
+                            "KillMode=none",
+                            f"--unit=starcone-restore-{int(time.time())}",
+                            "/bin/bash",
+                            restore_sh,
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3.0,
+                        check=False,
+                    )
+                else:
+                    subprocess.run(["pkill", "-f", "[s]tarcone_voice_manager.py"], check=False)
+                    subprocess.run(["pkill", "-f", "[s]tarcone_kws_worker.py"], check=False)
+                    subprocess.run(["pkill", "-x", "o5-harness-rs"], check=False)
+                    subprocess.run(["pkill", "-f", "[s]tarcone_cam_streamer.py"], check=False)
+                    subprocess.run(["pkill", "-f", "[f]eeder_camera.py"], check=False)
+                    subprocess.run(["pkill", "-f", "[s]tart_car_node.py"], check=False)
+                    subprocess.run(["systemctl", "start", "launcher.service"], check=False)
             except Exception as exc:
                 print(f"[face_display] restore launcher warn: {exc}", flush=True)
 

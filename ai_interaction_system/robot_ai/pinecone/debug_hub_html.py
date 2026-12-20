@@ -1055,6 +1055,15 @@ DEBUG_HUB_HTML = r"""<!DOCTYPE html>
               <button class="primary sm" onclick="addTempItem()">添加</button>
             </div>
           </div>
+          <div class="set-row" style="border-top:1px solid rgba(230,74,78,0.28);margin-top:6px;padding-top:14px;">
+            <div class="set-info">
+              <span class="set-k" style="color:#ff9496;">退出星果副驾 · 返回松果默认开机界面</span>
+              <span class="set-d">安全关闭星果服务并释放屏幕/镜头/麦克风，约 2 秒后恢复松果 CAM 原厂桌面（之后点桌面「星果副驾」或「O5 Harness」可重新进入）</span>
+            </div>
+            <div class="set-ctrl">
+              <button class="danger sm" onclick="exitToLauncher()">退出到原厂桌面</button>
+            </div>
+          </div>
         </div>
 
         <div class="section">
@@ -1810,6 +1819,15 @@ async function saveHazardEngineMode(mode) {
 
 async function saveQuickProvider() {
   await doPost("/api/v1/settings", {active_provider: document.getElementById("providerSel").value}, "PROVIDER");
+}
+async function exitToLauncher() {
+  if (!confirm("确认退出星果副驾并返回松果 CAM 原厂开机桌面？\n（退出后网页控制台会断开，之后点桌面「星果副驾」或「O5 Harness」即可重新进入）")) return;
+  try {
+    const res = await doPost("/api/v1/system/exit_to_launcher", {}, "SYSTEM");
+    toast((res && res.message) || "正在返回松果原厂开机桌面...");
+  } catch (e) {
+    toast("已发送退出指令，松果正在切回原厂桌面");
+  }
 }
 async function addTempItem() {
   const el = document.getElementById("tempItemInput");

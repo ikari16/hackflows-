@@ -6,6 +6,8 @@ import base64
 import copy
 import logging
 import re
+import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -227,6 +229,8 @@ class InteractionOrchestrator:
         self.recent_snapshots: List[Dict[str, Any]] = []
         self.remote_camera_url: str = ""
         self._patrol_busy: bool = False
+        self._alert_audio_lock = threading.Lock()
+        self._voice_alerts_dir = Path(__file__).resolve().parent.parent.parent / "assets" / "voice_alerts"
         self._volume_cb: Optional[Callable[[int], int]] = None
 
         self.history: List[Dict[str, str]] = []
@@ -839,6 +843,50 @@ class InteractionOrchestrator:
         res["patrol"] = self.get_hazard_patrol_state()
         return res
 
+    def _play_board_hazard_voice_alert(self, hazard_key: str) -> None:
+        """在松果板端通过本地离线 WAV 立即播报中文路障语音警告（零联网依赖、不阻塞巡检线程）."""
+        if not hazard_key or hazard_key == "clear":
+            return
+        aplay = shutil.which("aplay")
+        if not aplay:
+            return
+        wav_path = self._voice_alerts_dir / f"{hazard_key}.wav"
+        if not wav_path.exists():
+            return
+        # 若 O5 实时语音对话正占用扬声器，避免音频句柄冲突
+        try:
+            wk_rt = (self.wake_words.get_state().get("runtime") or {})
+            if wk_rt.get("wake_status") in ("listening", "connecting"):
+                return
+        except Exception:
+            pass
+
+        def _worker() -> None:
+            if not self._alert_audio_lock.acquire(blocking=False):
+                return
+            try:
+                res = subprocess.run(
+                    [aplay, "-q", "-D", "plughw:0,1", str(wav_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=8.0,
+                    check=False,
+                )
+                if res.returncode != 0:
+                    subprocess.run(
+                        [aplay, "-q", str(wav_path)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=8.0,
+                        check=False,
+                    )
+            except Exception as exc:
+                logger.warning("板端路障离线语音播报异常 (%s): %s", hazard_key, exc)
+            finally:
+                self._alert_audio_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def scan_distant_hazard(
         self,
         image_bytes: Optional[bytes] = None,
@@ -939,6 +987,9 @@ class InteractionOrchestrator:
         # 手动扫描即便道路畅通也保存一帧实拍，便于用户在网页立即看到实拍画面
         if jpeg:
             intent.save_snapshot = True
+
+        if is_danger:
+            self._play_board_hazard_voice_alert(result.hazard)
 
         res = self._dispatch_intent(
             intent,

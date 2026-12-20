@@ -376,6 +376,7 @@ MOBILE_APP_HTML = r"""<!DOCTYPE html>
       <button class="sm primary" onclick="addRem()">记下</button>
     </div>
     <button class="sm" onclick="postApi('/api/v1/parking/engine_off',{trigger:'phone_app',synthesize_audio:false},'播报下车清单')">现在播报熄火下车清单</button>
+    <button class="sm" style="margin-top:8px;border-color:rgba(230,74,78,0.5);color:#ff9496;" onclick="exitToLauncher()">退出星果副驾 · 返回松果默认开机界面</button>
   </section>
 </div>
 
@@ -401,6 +402,20 @@ function toast(msg) {
   el.classList.add("show");
   clearTimeout(window._t);
   window._t = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+async function exitToLauncher() {
+  if (!confirm("确认退出星果副驾并返回松果原厂开机界面？")) return;
+  try {
+    const r = await (await fetch("/api/v1/system/exit_to_launcher", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    })).json();
+    toast(r.message || "正在返回松果原厂桌面...");
+  } catch (e) {
+    toast("已发送退出指令，正在切回原厂桌面");
+  }
 }
 
 function playDing() {
