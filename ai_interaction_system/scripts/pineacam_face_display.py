@@ -599,14 +599,14 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                             if act == "wake":
                                 view_mode = "home"
                         elif _in_rect(tx, ty, T0_THR_HI):
-                            _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.20}, on_done=poller.patch_wake)
-                            show_msg("唤醒灵敏度：灵敏 (0.20)")
+                            _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.08}, on_done=poller.patch_wake)
+                            show_msg("唤醒灵敏度：极敏 (0.08)")
                         elif _in_rect(tx, ty, T0_THR_STD):
-                            _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.30}, on_done=poller.patch_wake)
-                            show_msg("唤醒灵敏度：标准 (0.30)")
+                            _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.14}, on_done=poller.patch_wake)
+                            show_msg("唤醒灵敏度：灵敏 (0.14)")
                         elif _in_rect(tx, ty, T0_THR_STR):
-                            _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.45}, on_done=poller.patch_wake)
-                            show_msg("唤醒灵敏度：严格 (0.45)")
+                            _post_json_async(api_base, "/api/v1/wake_words", {"threshold": 0.25}, on_done=poller.patch_wake)
+                            show_msg("唤醒灵敏度：标准 (0.25)")
                         elif _in_rect(tx, ty, T0_RESET):
                             _post_json_async(api_base, "/api/v1/wake_words", {"action": "reset_default"}, on_done=poller.patch_wake)
                             show_msg("已恢复默认唤醒词「团子」")
@@ -891,9 +891,9 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
 
                     # 4. 唤醒灵敏度 + 恢复默认
                     canvas.draw_string(22, 380, "唤醒灵敏度", color=_rgb(image, C_MUTED), scale=0.74)
-                    _draw_flat_btn(canvas, image, T0_THR_HI, "灵敏 0.20", active=(abs(wk_thr - 0.20) < 0.06), scale=0.78)
-                    _draw_flat_btn(canvas, image, T0_THR_STD, "标准 0.30", active=(abs(wk_thr - 0.30) < 0.06), scale=0.78)
-                    _draw_flat_btn(canvas, image, T0_THR_STR, "严格 0.45", active=(abs(wk_thr - 0.45) < 0.06), scale=0.78)
+                    _draw_flat_btn(canvas, image, T0_THR_HI, "极敏 0.08", active=(abs(wk_thr - 0.08) < 0.03), scale=0.78)
+                    _draw_flat_btn(canvas, image, T0_THR_STD, "灵敏 0.14", active=(abs(wk_thr - 0.14) < 0.04), scale=0.78)
+                    _draw_flat_btn(canvas, image, T0_THR_STR, "标准 0.25", active=(abs(wk_thr - 0.25) < 0.05), scale=0.78)
                     _draw_flat_btn(canvas, image, T0_RESET, "恢复默认", fill=C_CARD_2, border=C_LINE_HI, text_col=C_TEXT_2, scale=0.78)
 
                 elif active_tab == 1:

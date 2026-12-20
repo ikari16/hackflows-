@@ -59,9 +59,9 @@ def _has_default_route() -> bool:
         return True
 
 SENS_GAINS: Dict[str, Tuple[int, int]] = {
-    "near": (30, 10),
-    "mid": (40, 15),
-    "far": (50, 18),
+    "near": (38, 18),
+    "mid": (46, 28),
+    "far": (52, 38),
 }
 
 _running = True

@@ -203,7 +203,7 @@ class WakeWordManager:
                 if "enabled" in raw:
                     self.config["enabled"] = bool(raw["enabled"])
                 if "threshold" in raw:
-                    self.config["threshold"] = max(0.10, min(0.80, float(raw["threshold"])))
+                    self.config["threshold"] = max(0.05, min(0.80, float(raw["threshold"])))
                 if "session_timeout_sec" in raw:
                     self.config["session_timeout_sec"] = max(10, min(90, int(raw["session_timeout_sec"])))
                 if raw.get("mic_sens") in ("near", "mid", "far"):
@@ -260,7 +260,7 @@ class WakeWordManager:
 
             if action == "reset_default":
                 self.config["words"] = list(DEFAULT_WAKE_WORDS)
-                self.config["threshold"] = 0.30
+                self.config["threshold"] = 0.12
                 self.config["mode"] = "wake_word"
                 changed = True
             elif action == "add":
@@ -323,7 +323,7 @@ class WakeWordManager:
                 changed = True
 
             if "threshold" in patch:
-                val = max(0.10, min(0.80, round(float(patch["threshold"]), 2)))
+                val = max(0.05, min(0.80, round(float(patch["threshold"]), 2)))
                 if abs(self.config["threshold"] - val) >= 0.005:
                     self.config["threshold"] = val
                     changed = True

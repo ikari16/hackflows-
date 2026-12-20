@@ -28,12 +28,12 @@ def _handle_stop(*_: object) -> None:
 
 
 def _gate_for_syllables(base_threshold: float, syllable_count: int) -> float:
-    """多音节唤醒词的 CTC 联合概率天然偏低，按音节数做平滑折算."""
+    """多音节唤醒词的 CTC 联合概率天然偏低，按音节数做平滑折算（允许低阈值极敏唤醒）."""
     if syllable_count >= 4:
-        return max(0.10, round(base_threshold * 0.55, 3))
+        return max(0.04, round(base_threshold * 0.55, 3))
     if syllable_count == 3:
-        return max(0.12, round(base_threshold * 0.72, 3))
-    return max(0.12, round(base_threshold, 3))
+        return max(0.05, round(base_threshold * 0.72, 3))
+    return max(0.06, round(base_threshold, 3))
 
 
 def main() -> None:
