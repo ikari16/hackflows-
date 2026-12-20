@@ -802,8 +802,17 @@ def run_native_display(api_base: str = "http://127.0.0.1:8080") -> None:
                     canvas.draw_string(mx + 38, my + 11, "控制", color=_rgb(image, C_TEXT), scale=0.84)
 
                 if pending and not hazard:
-                    pmsg = "轻点头像授权执行 Muse" if pending.get("status") == "awaiting_approval" else "驾驶高负荷 · 暂缓打扰"
-                    _draw_centered(canvas, image, (160, 16, 320, 32), pmsg, C_AMBER, scale=0.82)
+                    # 醒目胶囊提示：明确告知支持「语音说确认发送」或「轻点屏幕头像」双模授权，且不被普通提示覆盖
+                    p_rect = (146, 12, 348, 42)
+                    p_bg = (58, 40, 12) if pending.get("status") == "awaiting_approval" else (42, 34, 22)
+                    canvas.draw_rect(p_rect[0], p_rect[1], p_rect[2], p_rect[3], color=_rgb(image, p_bg), thickness=-1)
+                    canvas.draw_rect(p_rect[0], p_rect[1], p_rect[2], p_rect[3], color=_rgb(image, C_AMBER), thickness=2)
+                    pmsg = (
+                        "待发消息 · 说「确认发送」或点头像"
+                        if pending.get("status") == "awaiting_approval"
+                        else "高负荷暂缓 · 点头像或说「确认发送」"
+                    )
+                    _draw_centered(canvas, image, p_rect, pmsg, (255, 220, 130), scale=0.78)
 
                 # 5. 底部两行极简实时数据 HUD（仅 1px 精密分割线，彻底告别杂乱）
                 hud_line_col = C_RED if hazard else (C_OK if wk_status == "listening" else C_LINE)

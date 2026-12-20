@@ -54,8 +54,8 @@ logger = logging.getLogger(__name__)
 
 _HAZARD_VOICE_KEYWORDS = ("扫描路障", "远处路障", "前面有危险", "有没有滑坡", "山体滑坡", "倒树", "塌方", "落石")
 _ENGINE_OFF_VOICE_KEYWORDS = ("熄火了", "停好车了", "准备下车", "我到站了", "模拟熄火")
-_MUSE_APPROVE_WORDS = ("确认", "好的", "可以", "发吧", "发送", "下单", "订吧", "执行", "同意")
-_MUSE_CANCEL_WORDS = ("取消", "不用了", "算了", "别发", "不订了", "放弃")
+_MUSE_APPROVE_WORDS = ("确认", "授权", "好的", "可以", "发吧", "发送", "发出去", "发过去", "发飞书", "下单", "订吧", "执行", "同意", "没问题", "行")
+_MUSE_CANCEL_WORDS = ("取消", "不用了", "算了", "别发", "不发了", "不订了", "放弃")
 
 SCENARIO_MODES: Dict[str, Dict[str, Any]] = {
     "highway_guard": {
@@ -1754,8 +1754,8 @@ class InteractionOrchestrator:
             self._emit_ui(RobotState.IDLE, Emotion.NEUTRAL.value)
             return {"ok": False, "error": "empty_input", "ui_state": self.ui_frame.to_dict()}
 
-        # 0. 若存在待确认的 Muse 事务，优先处理语音确认/取消
-        if self.muse.has_pending_approval() and len(cleaned) <= 10:
+        # 0. 若存在待确认的 Muse 事务，优先处理语音确认/取消（允许 18 字内自然口语，防中途被打断后漏识别）
+        if self.muse.has_pending_approval() and len(cleaned) <= 18:
             if any(w in cleaned for w in _MUSE_APPROVE_WORDS):
                 return self.approve_muse_task(method="voice", synthesize_audio=synthesize_audio)
             if any(w in cleaned for w in _MUSE_CANCEL_WORDS):
